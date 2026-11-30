@@ -41,7 +41,9 @@ final class FileDataPoller implements Closeable {
 
   /**
    * Creates a started poller. It examines the files once before it returns, so only later changes
-   * invoke the callback. Call {@link #close()} to stop it.
+   * invoke the callback. Create it before the caller's initial load of the files. Otherwise a change
+   * made between that load and this first examination is part of the starting state and is never
+   * reported. Call {@link #close()} to stop it.
    *
    * @param paths the files to examine
    * @param interval the time between examinations

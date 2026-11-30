@@ -230,6 +230,10 @@ final class FileDataReloader implements Closeable {
   /**
    * Synchronously loads the files and applies the result or reports the failure. Use it for the
    * initial load. A failure here arms the same automatic retry as a failed triggered reload.
+   * <p>
+   * Change detection can start before this call, so that it detects a change made while the files
+   * are read. Loads run one at a time: a reload that a change signal starts during this call waits
+   * for it, and this call waits for a reload that is already in progress.
    */
   void reloadNow() {
     long retryAfterNanos = reload();
