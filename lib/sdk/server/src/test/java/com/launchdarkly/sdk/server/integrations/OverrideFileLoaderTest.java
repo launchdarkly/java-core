@@ -39,6 +39,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.junit.Assume.assumeTrue;
 
 @SuppressWarnings("javadoc")
 public class OverrideFileLoaderTest {
@@ -154,18 +155,67 @@ public class OverrideFileLoaderTest {
   }
 
   @Test
-  public void unreadableFileFailsTheLoad() throws Exception {
+  public void directoryAtAConfiguredPathFailsTheLoad() throws Exception {
     try (TempDir dir = TempDir.create()) {
-      // A directory exists but cannot be read as a file.
       Path directory = dir.getPath().resolve("dir.json");
       Files.createDirectory(directory);
+      assertNotARegularFile(directory);
+    }
+  }
+
+  @Test(timeout = 10000)
+  public void namedPipeAtAConfiguredPathFailsTheLoadWithoutWaitingForAWriter() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path pipe = dir.getPath().resolve("pipe.json");
+      int exit;
       try {
-        loader(directory).load(Duration.ZERO);
+        exit = new ProcessBuilder("mkfifo", pipe.toString()).inheritIO().start().waitFor();
+      } catch (java.io.IOException e) {
+        exit = -1;
+      }
+      assumeTrue("mkfifo is not available", exit == 0);
+      // Opening a named pipe for reading waits until something opens it for writing.
+      assertNotARegularFile(pipe);
+    }
+  }
+
+  private static void assertNotARegularFile(Path path) throws Exception {
+    try {
+      loader(path).load(Duration.ZERO);
+      fail("expected exception");
+    } catch (FileDataException e) {
+      assertThat(e.getMessage(), equalTo("file " + path + ": unable to read file"));
+      assertThat(e.getCause(), instanceOf(java.io.IOException.class));
+      assertThat(e.getCause().getMessage(), equalTo("not a regular file"));
+    }
+  }
+
+  @Test
+  public void linkToARegularFileIsRead() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path target = write(dir, "target.json", "{\"flagValues\":{\"flag\":\"value\"}}");
+      Path link = dir.getPath().resolve("link.json");
+      try {
+        Files.createSymbolicLink(link, target);
+      } catch (UnsupportedOperationException | java.io.IOException e) {
+        org.junit.Assume.assumeNoException("symbolic links are not available", e);
+      }
+      // The regular file check applies to the file that the link points to.
+      assertEquals(1, loader(link).load(Duration.ZERO).getFlagCount());
+    }
+  }
+
+  @Test
+  public void selfReferringYamlDocumentFailsTheLoad() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      // The alias makes the flag contain itself, so converting the document never ends.
+      Path file = write(dir, "overrides.yaml", "flags:\n  f: &a {self: *a}\n");
+      try {
+        loader(file).load(Duration.ZERO);
         fail("expected exception");
       } catch (FileDataException e) {
-        assertThat(e.getMessage(), containsString(directory.toString()));
-        assertThat(e.getMessage(), containsString("unable to read file"));
-        assertThat(e.getCause(), instanceOf(java.io.IOException.class));
+        assertThat(e.getMessage(), equalTo("file " + file
+            + ": cannot parse flag or segment data: the document refers to itself or is nested too deeply"));
       }
     }
   }

@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -222,7 +223,7 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
    */
   OverrideFileLoader(List<Path> paths, FileData.DuplicateKeysHandling duplicateKeysHandling,
       LongSupplier nanoClock) {
-    this(paths, duplicateKeysHandling, nanoClock, Files::readAllBytes);
+    this(paths, duplicateKeysHandling, nanoClock, OverrideFileLoader::readRegularFile);
   }
 
   /**
@@ -406,6 +407,23 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
     }
   }
 
+  /**
+   * Reads a configured file. A path that exists but is not a regular file, such as a directory, a named
+   * pipe, or a device, fails before it is read: a read of a pipe can wait forever, and a device such as
+   * {@code /dev/zero} has no end. The check follows symbolic links.
+   *
+   * @param path the file
+   * @return its content
+   * @throws NoSuchFileException if nothing exists at the path
+   * @throws IOException if the path is not a regular file or cannot be read
+   */
+  static byte[] readRegularFile(Path path) throws IOException {
+    if (!Files.readAttributes(path, BasicFileAttributes.class).isRegularFile()) {
+      throw new IOException("not a regular file");
+    }
+    return Files.readAllBytes(path);
+  }
+
   private static FlagFileRep parse(Path path, byte[] raw) throws FileDataException {
     try {
       return FlagFileParser.parseForPath(path, raw);
@@ -415,6 +433,12 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
       throw new FileDataException("file " + path + ": cannot read document", e);
     } catch (RuntimeException e) {
       throw new FileDataException("file " + path + ": cannot parse flag or segment data", e);
+    } catch (StackOverflowError e) {
+      // A YAML alias can make a document contain itself, as in "f: &a {self: *a}". Converting that
+      // document recurses until the stack overflows. The stack is unwound when this runs, so the
+      // failure is reported like any other document that cannot be parsed.
+      throw new FileDataException("file " + path
+          + ": cannot parse flag or segment data: the document refers to itself or is nested too deeply", null);
     }
   }
 

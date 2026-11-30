@@ -110,6 +110,13 @@ public class FileDataReloaderTest {
       return this;
     }
 
+    ScriptedLoader thenThrow(Error e) {
+      steps.add(() -> {
+        throw e;
+      });
+      return this;
+    }
+
     ScriptedLoader thenEmptied(Path path) {
       return thenEmptied(path, SHORT);
     }
@@ -586,16 +593,106 @@ public class FileDataReloaderTest {
   }
 
   @Test
-  public void unexpectedRuntimeExceptionFromLoaderIsLoggedAndWorkerSurvives() throws Exception {
+  public void unexpectedRuntimeExceptionFromLoaderIsAFailureThatIsRetried() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().thenThrow(new IllegalStateException("loader failed"))
         .then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+
+    r.reloadNow();
+
+    assertEquals(1, handler.errors.size());
+    assertThat(handler.errors.get(0).getCause(), instanceOf(IllegalStateException.class));
+    assertThat(logCapture.getMessageStrings(), hasItem("ERROR:Unable to load flags: unexpected error while"
+        + " loading flag data [java.lang.IllegalStateException: loader failed]"));
+    assertEquals(SHORT.toNanos(), r.getLastRequestedRetryNanos());
+    // The retry loads again without a further trigger.
+    awaitSize(handler.applied, 1);
+  }
+
+  @Test
+  public void errorFromLoaderIsReportedAndArmsNoRetry() throws Exception {
+    ScriptedLoader loader = new ScriptedLoader().thenThrow(new OutOfMemoryError("simulated"))
+        .then(resultWithHash(1));
+    RecordingHandler handler = new RecordingHandler();
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+
+    // The initial load does not throw the Error into the caller.
+    r.reloadNow();
+
+    assertEquals(1, handler.errors.size());
+    assertThat(handler.errors.get(0).getCause(), instanceOf(OutOfMemoryError.class));
+    assertThat(logCapture.getMessageStrings(), hasItem("ERROR:Unable to load flags: unexpected error while"
+        + " loading flag data [java.lang.OutOfMemoryError: simulated]"));
+    assertEquals(-1, r.getLastRequestedRetryNanos());
+    Thread.sleep(SHORT.toMillis() * 4);
+    assertEquals(1, loader.calls.get());
+
+    // The next change signal loads the files again.
+    r.trigger();
+    awaitSize(handler.applied, 1);
+  }
+
+  @Test
+  public void errorFromHandlerIsReportedAndArmsNoRetry() throws Exception {
+    LoadResult result = resultWithHash(1);
+    ScriptedLoader loader = new ScriptedLoader().then(result);
+    AtomicInteger applies = new AtomicInteger();
+    RecordingHandler handler = new RecordingHandler() {
+      @Override
+      public void apply(LoadResult r) {
+        if (applies.incrementAndGet() == 1) {
+          throw new OutOfMemoryError("simulated");
+        }
+        super.apply(r);
+      }
+    };
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+
+    // A triggered reload runs on the executor, where an Error would otherwise end in a future that
+    // nothing reads.
+    r.trigger();
+    awaitSize(handler.errors, 1);
+    assertThat(handler.errors.get(0).getCause(), instanceOf(OutOfMemoryError.class));
+    assertThat(logCapture.getMessageStrings(), hasItem("ERROR:Unable to load flags: unable to apply flag data"
+        + " [java.lang.OutOfMemoryError: simulated]"));
+    Thread.sleep(SHORT.toMillis() * 4);
+    assertEquals(1, loader.calls.get());
+    assertEquals(-1, r.getLastRequestedRetryNanos());
+
+    r.trigger();
+    awaitSize(handler.applied, 1);
+    assertEquals(result, handler.applied.get(0));
+  }
+
+  @Test
+  public void runtimeExceptionThatEscapesAReloadIsLoggedAndTheWorkerSurvives() throws Exception {
+    escapingThrowableIsLoggedAndTheWorkerSurvives(new IllegalStateException("handler failed"));
+  }
+
+  @Test
+  public void errorThatEscapesAReloadIsLoggedAndTheWorkerSurvives() throws Exception {
+    escapingThrowableIsLoggedAndTheWorkerSurvives(new LinkageError("handler failed"));
+  }
+
+  // The handler's error callback throws, so the throwable leaves the reload itself.
+  private void escapingThrowableIsLoggedAndTheWorkerSurvives(Throwable thrown) throws Exception {
+    ScriptedLoader loader = new ScriptedLoader().thenFail("bad file").then(resultWithHash(1));
+    RecordingHandler handler = new RecordingHandler() {
+      @Override
+      public void onError(FileDataException e) {
+        super.onError(e);
+        if (thrown instanceof Error) {
+          throw (Error) thrown;
+        }
+        throw (RuntimeException) thrown;
+      }
+    };
     FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, false);
 
-    // The first reload's loader throws something other than a file data failure.
     r.trigger();
-    awaitAtLeast(loader.calls, 1);
-    // The worker must still run the next reload, and the exception must have been logged.
+    awaitSize(handler.errors, 1);
+    // The worker still runs the next reload, and the throwable was logged.
     r.trigger();
     awaitSize(handler.applied, 1);
     assertThat(logCapture.getMessageStrings(),
