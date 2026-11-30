@@ -27,7 +27,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>
  * The reload work itself is delegated to a {@link Loader}. The loader reads every configured file
  * and returns the merged result, or throws {@link FileDataException} when a file cannot be read or
- * parsed or when the files cannot be merged.
+ * parsed or when the files cannot be merged. Any other exception from the loader is a failed load
+ * too. An {@link Error}, such as {@link OutOfMemoryError}, is reported and logged like any failure,
+ * but arms no automatic retry, because it would most likely happen again on every retry. The next
+ * change signal loads the files again.
  * <p>
  * A file whose content is in effect and is found empty may be in the middle of an in-place rewrite.
  * The loader can hold such a file back with {@link EmptiedFileException}: the reloader keeps the
@@ -117,7 +120,8 @@ final class FileDataReloader implements Closeable {
     /**
      * Called with each successfully merged result. An exception thrown here fails the reload: it is
      * reported through {@link #onError(FileDataException)}, nothing from the load is remembered as
-     * the last good result, and the reload is retried.
+     * the last good result, and the reload is retried. An {@link Error} fails it the same way but
+     * arms no retry.
      *
      * @param result the merged data
      */
@@ -352,7 +356,7 @@ final class FileDataReloader implements Closeable {
       if (retryAfterNanos != NO_RETRY) {
         armRetry(retryAfterNanos);
       }
-    } catch (RuntimeException e) {
+    } catch (RuntimeException | Error e) {
       // The executor would otherwise swallow the exception and the worker would go quiet.
       logger.error("Unexpected error while reloading flag data: {}", LogValues.exceptionSummary(e));
       logger.debug(LogValues.exceptionTrace(e));
@@ -379,6 +383,10 @@ final class FileDataReloader implements Closeable {
         return readAgainLater(e);
       } catch (FileDataException e) {
         return fail(e);
+      } catch (RuntimeException e) {
+        return fail(new FileDataException("unexpected error while loading flag data", e));
+      } catch (Error e) {
+        return failWithoutRetry(new FileDataException("unexpected error while loading flag data", e));
       }
 
       // Close may have happened while the files were being read. Deliver nothing in that case.
@@ -402,6 +410,8 @@ final class FileDataReloader implements Closeable {
         handler.apply(result);
       } catch (RuntimeException e) {
         return fail(new FileDataException("unable to apply flag data", e));
+      } catch (Error e) {
+        return failWithoutRetry(new FileDataException("unable to apply flag data", e));
       }
       lastErrorMessage = null;
       lastGoodHash = hash;
@@ -423,6 +433,14 @@ final class FileDataReloader implements Closeable {
     }
     readAgainPending = true;
     return e.getRetryAfterNanos();
+  }
+
+  // Reports a failure that an Error caused, such as OutOfMemoryError, and arms no retry. It would most
+  // likely happen again on every retry, and each attempt could take memory from the application. The
+  // next change signal loads the files again.
+  private long failWithoutRetry(FileDataException e) {
+    fail(e);
+    return NO_RETRY;
   }
 
   // Reports a failure and returns when to retry.
