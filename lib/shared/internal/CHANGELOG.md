@@ -2,6 +2,13 @@
 
 All notable changes to the project will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [1.14.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-sdk-internal-1.14.0...launchdarkly-java-sdk-internal-1.14.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* Accept a payload-transferred event without the deprecated version field ([#279](https://github.com/launchdarkly/java-core/issues/279)) ([319aba1](https://github.com/launchdarkly/java-core/commit/319aba1330644b57787c02ecddae9857ac673df6))
+
 ## [1.14.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-sdk-internal-1.13.1...launchdarkly-java-sdk-internal-1.14.0) (2026-11-20)
 
 
