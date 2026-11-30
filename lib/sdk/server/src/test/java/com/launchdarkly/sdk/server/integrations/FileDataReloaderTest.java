@@ -525,6 +525,39 @@ public class FileDataReloaderTest {
   }
 
   @Test
+  public void reloadTriggeredDuringReloadNowRunsAfterIt() throws Exception {
+    // Change detection can start before the initial load. A reload that it triggers while the
+    // initial load blocks in the loader must wait, and must apply after the initial load.
+    LoadResult initial = resultWithHash(1);
+    LoadResult changed = resultWithHash(2);
+    ScriptedLoader loader = new ScriptedLoader().then(initial).then(changed);
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    loader.entered = entered;
+    loader.release = release;
+    RecordingHandler handler = new RecordingHandler();
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, true);
+
+    Thread caller = new Thread(r::reloadNow);
+    caller.start();
+    assertTrue(entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS));
+    // The triggered load must not block.
+    loader.entered = null;
+    loader.release = null;
+
+    r.trigger();
+    Thread.sleep(150);
+    assertEquals(1, loader.calls.get());
+    assertTrue(handler.applied.isEmpty());
+
+    release.countDown();
+    caller.join(WAIT_MILLIS);
+    assertFalse(caller.isAlive());
+    awaitSize(handler.applied, 2);
+    assertEquals(Arrays.asList(initial, changed), handler.applied);
+  }
+
+  @Test
   public void reloadsAreSerializedBetweenCallerAndWorker() throws Exception {
     // The loader blocks on the worker thread. A synchronous reload from the caller must wait for
     // it rather than run concurrently.
