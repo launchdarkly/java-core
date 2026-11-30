@@ -81,7 +81,7 @@ public class FileOverrideSourceInPlaceRewriteTest {
   private static FileOverrideSourceImpl source(Path file, ChangeDetection mode, Duration retryDelay,
       ClientContext context) {
     return new FileOverrideSourceImpl(Collections.singletonList(file.toAbsolutePath()),
-        FileData.DuplicateKeysHandling.FAIL, mode, POLL_INTERVAL, retryDelay,
+        FileData.DuplicateKeysHandling.FAIL, mode, POLL_INTERVAL, retryDelay, Thread.NORM_PRIORITY,
         context.getBaseLogger().subLogger("FileOverrideSource"), FileDataWatcher::create);
   }
 

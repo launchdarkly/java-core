@@ -455,8 +455,8 @@ public class FileOverrideSourceTest {
       FileOverrideSourceImpl source = new FileOverrideSourceImpl(
           Collections.singletonList(file.toAbsolutePath()), FileData.DuplicateKeysHandling.FAIL,
           ChangeDetection.WATCHING, Duration.ofMillis(10), FileDataReloader.DEFAULT_RETRY_DELAY,
-          context.getBaseLogger().subLogger("FileOverrideSource"),
-          (paths, logger) -> {
+          Thread.NORM_PRIORITY, context.getBaseLogger().subLogger("FileOverrideSource"),
+          (paths, threadPriority, logger) -> {
             throw new IOException("watch service unavailable");
           });
       sources.add(source);
@@ -586,12 +586,56 @@ public class FileOverrideSourceTest {
 
   @Test
   public void closeIsIdempotentAndStopsThePoller() throws Exception {
-    closeReleasesThreads(ChangeDetection.POLLING, "LaunchDarkly-FileDataPoller");
+    closeReleasesThreads(ChangeDetection.POLLING, "LaunchDarkly-FileDataReloader");
   }
 
   @Test
   public void closeIsIdempotentAndStopsTheWatcher() throws Exception {
     closeReleasesThreads(ChangeDetection.WATCHING, "LaunchDarkly-FileDataWatcher");
+  }
+
+  private static boolean liveThreadHasPriority(String name, int priority) {
+    for (Thread t : Thread.getAllStackTraces().keySet()) {
+      if (t.isAlive() && t.getName().equals(name) && t.getPriority() == priority) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The SDK's threads use the configured priority, which is the lowest by default. The test sets the
+  // highest, which no other thread of these tests has.
+  private void threadsUseTheConfiguredPriority(ChangeDetection mode, String... threadNames) throws Exception {
+    ClientContext highPriority = TestComponents.clientContext("sdk-key", new LDConfig.Builder()
+        .logging(Components.logging(logCapture).level(LDLogLevel.DEBUG)).threadPriority(Thread.MAX_PRIORITY).build());
+    try (TempDir dir = TempDir.create()) {
+      Path file = write(dir, "overrides.json", docWith("flag", "first"));
+      RecordingSink sink = new RecordingSink();
+      OverrideSource source = FileOverrides.source().filePaths(file).changeDetection(mode).build(highPriority);
+      sources.add(source);
+      source.start(sink);
+      sink.await();
+      for (String name : threadNames) {
+        long deadline = System.currentTimeMillis() + WAIT_MILLIS;
+        while (!liveThreadHasPriority(name, Thread.MAX_PRIORITY)) {
+          if (System.currentTimeMillis() > deadline) {
+            fail("no live thread named " + name + " has the configured priority");
+          }
+          Thread.sleep(20);
+        }
+      }
+    }
+  }
+
+  @Test
+  public void pollingUsesTheConfiguredThreadPriority() throws Exception {
+    threadsUseTheConfiguredPriority(ChangeDetection.POLLING, "LaunchDarkly-FileDataReloader");
+  }
+
+  @Test
+  public void watchingUsesTheConfiguredThreadPriority() throws Exception {
+    threadsUseTheConfiguredPriority(ChangeDetection.WATCHING, "LaunchDarkly-FileDataWatcher",
+        "LaunchDarkly-FileDataReloader");
   }
 
   @Test
