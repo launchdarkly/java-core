@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -33,17 +34,20 @@ final class FileOverrideSourceImpl implements OverrideSource {
    * Creates the watcher for watching mode. Tests substitute one that fails.
    */
   interface WatcherFactory {
-    FileDataWatcher create(List<Path> paths, LDLogger logger) throws IOException;
+    FileDataWatcher create(List<Path> paths, int threadPriority, LDLogger logger) throws IOException;
   }
 
   private final List<Path> paths;
   private final ChangeDetection changeDetection;
   private final Duration pollInterval;
   private final Duration retryDelay;
+  private final int threadPriority;
   private final LDLogger logger;
   private final OverrideFileLoader loader;
   private final WatcherFactory watcherFactory;
 
+  // Runs the reloads and, in polling mode, the examinations of the files. The source owns it.
+  private volatile ScheduledThreadPoolExecutor executor;
   private volatile FileDataReloader reloader;
   private volatile FileDataPoller poller;
   private volatile FileDataWatcher watcher;
@@ -54,10 +58,11 @@ final class FileOverrideSourceImpl implements OverrideSource {
       FileData.DuplicateKeysHandling duplicateKeysHandling,
       ChangeDetection changeDetection,
       Duration pollInterval,
+      int threadPriority,
       LDLogger logger
   ) {
-    this(paths, duplicateKeysHandling, changeDetection, pollInterval, FileDataReloader.DEFAULT_RETRY_DELAY, logger,
-        FileDataWatcher::create);
+    this(paths, duplicateKeysHandling, changeDetection, pollInterval, FileDataReloader.DEFAULT_RETRY_DELAY,
+        threadPriority, logger, FileDataWatcher::create);
   }
 
   /**
@@ -69,6 +74,7 @@ final class FileOverrideSourceImpl implements OverrideSource {
       ChangeDetection changeDetection,
       Duration pollInterval,
       Duration retryDelay,
+      int threadPriority,
       LDLogger logger,
       WatcherFactory watcherFactory
   ) {
@@ -76,6 +82,7 @@ final class FileOverrideSourceImpl implements OverrideSource {
     this.changeDetection = changeDetection;
     this.pollInterval = pollInterval;
     this.retryDelay = retryDelay;
+    this.threadPriority = threadPriority;
     this.logger = logger;
     this.loader = new OverrideFileLoader(paths, duplicateKeysHandling);
     this.watcherFactory = watcherFactory;
@@ -90,6 +97,8 @@ final class FileOverrideSourceImpl implements OverrideSource {
    */
   @Override
   public void start(OverrideSink sink) {
+    ScheduledThreadPoolExecutor exec = FileDataReloader.newExecutor(threadPriority);
+    executor = exec;
     reloader = new FileDataReloader(
         loader,
         new FileDataReloader.Handler() {
@@ -104,6 +113,7 @@ final class FileOverrideSourceImpl implements OverrideSource {
             // The reloader has logged the failure. The last good overrides stay in effect.
           }
         },
+        exec,
         logger,
         FileDataReloader.DEFAULT_DEBOUNCE_DELAY,
         retryDelay,
@@ -117,7 +127,7 @@ final class FileOverrideSourceImpl implements OverrideSource {
     switch (changeDetection) {
     case WATCHING:
       try {
-        FileDataWatcher w = watcherFactory.create(paths, logger);
+        FileDataWatcher w = watcherFactory.create(paths, threadPriority, logger);
         watcher = w;
         w.start(reloader::trigger);
       } catch (IOException e) {
@@ -129,12 +139,12 @@ final class FileOverrideSourceImpl implements OverrideSource {
         logger.error("Unable to watch override files; polling them instead every {}: {}", interval,
             LogValues.exceptionSummary(e));
         logger.debug(LogValues.exceptionTrace(e));
-        poller = new FileDataPoller(paths, interval, reloader::trigger, logger);
+        poller = new FileDataPoller(paths, interval, reloader::trigger, logger, exec);
       }
       break;
     case POLLING:
     default:
-      poller = new FileDataPoller(paths, pollInterval, reloader::trigger, logger);
+      poller = new FileDataPoller(paths, pollInterval, reloader::trigger, logger, exec);
       break;
     }
   }
@@ -202,6 +212,12 @@ final class FileOverrideSourceImpl implements OverrideSource {
     FileDataReloader r = reloader;
     if (r != null) {
       r.close();
+    }
+    // The reloader and the poller cancel only their own tasks. Shutting the executor down ends its
+    // thread without waiting for a file read in progress.
+    ScheduledThreadPoolExecutor exec = executor;
+    if (exec != null) {
+      exec.shutdownNow();
     }
   }
 }

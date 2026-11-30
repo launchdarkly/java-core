@@ -181,6 +181,7 @@ public final class FileOverrideSourceBuilder implements ComponentConfigurer<Over
       effectivePollInterval = FileOverrides.MINIMUM_POLL_INTERVAL;
     }
 
-    return new FileOverrideSourceImpl(new ArrayList<>(absolutePaths), duplicateKeysHandling, changeDetection, effectivePollInterval, logger);
+    return new FileOverrideSourceImpl(new ArrayList<>(absolutePaths), duplicateKeysHandling, changeDetection,
+        effectivePollInterval, context.getThreadPriority(), logger);
   }
 }
