@@ -89,17 +89,26 @@ final class FileOverrideSourceImpl implements OverrideSource {
   }
 
   /**
-   * Performs the initial load synchronously, so overrides present in the files are in effect when
-   * the client constructor returns, then starts change detection. A file that does not exist yet
+   * Starts change detection, then performs the initial load synchronously, so overrides present in
+   * the files are in effect when the client constructor returns. A file that does not exist yet
    * contributes no overrides. A file that cannot be read or parsed is not fatal: the client runs
    * with the last good overrides, the failure is logged, and the retry, plus the change signal,
    * recovers once the file is readable.
+   * <p>
+   * Change detection starts first, so a change made while the initial load reads the files is
+   * detected and loaded again. The poller takes its starting state when it is created, and would
+   * never report a change made between an earlier load and that moment. A reload that a change
+   * signal starts can come before or after the initial load: loads run one at a time, and a load
+   * that finds the content unchanged applies nothing.
+   * <p>
+   * If watching cannot be set up, the source polls the files instead, and the initial load still
+   * runs. If start throws, the source stops its change detection and its thread first.
    */
   @Override
   public void start(OverrideSink sink) {
     ScheduledThreadPoolExecutor exec = FileDataReloader.newExecutor(threadPriority);
     executor = exec;
-    reloader = new FileDataReloader(
+    FileDataReloader r = new FileDataReloader(
         loader,
         new FileDataReloader.Handler() {
           @Override
@@ -119,34 +128,44 @@ final class FileOverrideSourceImpl implements OverrideSource {
         retryDelay,
         true
     );
-    reloader.reloadNow();
-
-    if (closed.get()) {
-      return;
+    reloader = r;
+    try {
+      if (!closed.get()) {
+        startChangeDetection(r, exec);
+      }
+      r.reloadNow();
+    } catch (RuntimeException | Error e) {
+      // The client does not close a source whose start throws an Error, so the threads that change
+      // detection started would run on. A second close does nothing.
+      close();
+      throw e;
     }
-    switch (changeDetection) {
-    case WATCHING:
+  }
+
+  // Starts the watcher, or the poller in polling mode and when watching cannot be set up.
+  private void startChangeDetection(FileDataReloader r, ScheduledThreadPoolExecutor exec) {
+    if (changeDetection == ChangeDetection.WATCHING) {
+      FileDataWatcher w;
       try {
-        FileDataWatcher w = watcherFactory.create(paths, threadPriority, logger);
-        watcher = w;
-        w.start(reloader::trigger);
-      } catch (IOException e) {
+        w = watcherFactory.create(paths, threadPriority, logger);
+      } catch (IOException | RuntimeException e) {
         // The watch service itself cannot be created, for example because the limit on inotify
-        // instances is reached. Without change detection a later edit would never take effect, so
-        // the source polls the files instead, no more often than polling mode allows.
+        // instances is reached, or setting up the watches throws an unexpected exception. Without
+        // change detection a later edit would never take effect, so the source polls the files
+        // instead, no more often than polling mode allows.
         Duration interval = pollInterval.compareTo(FileOverrides.MINIMUM_POLL_INTERVAL) < 0
             ? FileOverrides.MINIMUM_POLL_INTERVAL : pollInterval;
         logger.error("Unable to watch override files; polling them instead every {}: {}", interval,
             LogValues.exceptionSummary(e));
         logger.debug(LogValues.exceptionTrace(e));
-        poller = new FileDataPoller(paths, interval, reloader::trigger, logger, exec);
+        poller = new FileDataPoller(paths, interval, r::trigger, logger, exec);
+        return;
       }
-      break;
-    case POLLING:
-    default:
-      poller = new FileDataPoller(paths, pollInterval, reloader::trigger, logger, exec);
-      break;
+      watcher = w;
+      w.start(r::trigger);
+      return;
     }
+    poller = new FileDataPoller(paths, pollInterval, r::trigger, logger, exec);
   }
 
   /**

@@ -20,6 +20,7 @@ import org.junit.After;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystem;
@@ -36,6 +37,7 @@ import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.launchdarkly.sdk.server.DataModel.FEATURES;
 import static com.launchdarkly.sdk.server.DataModel.SEGMENTS;
@@ -449,18 +451,22 @@ public class FileOverrideSourceTest {
 
   @Test
   public void watchingFallsBackToPollingWhenTheWatcherCannotBeCreated() throws Exception {
-    // Without change detection a later edit would never take effect. The source polls instead, at
-    // no less than the minimum poll interval, which watching mode otherwise ignores.
+    fallsBackToPolling(new IOException("watch service unavailable"));
+  }
+
+  @Test
+  public void watchingFallsBackToPollingWhenSettingUpTheWatcherThrows() throws Exception {
+    fallsBackToPolling(new SecurityException("watch service unavailable"));
+  }
+
+  // Without change detection a later edit would never take effect. The source polls instead, at no
+  // less than the minimum poll interval, which watching mode otherwise ignores. The initial load
+  // runs either way.
+  private void fallsBackToPolling(Exception failure) throws Exception {
     try (TempDir dir = TempDir.create()) {
       Path file = write(dir, "overrides.json", docWith("flag", "first"));
-      FileOverrideSourceImpl source = new FileOverrideSourceImpl(
-          Collections.singletonList(file.toAbsolutePath()), FileData.DuplicateKeysHandling.FAIL,
-          ChangeDetection.WATCHING, Duration.ofMillis(10), FileDataReloader.DEFAULT_RETRY_DELAY,
-          Thread.NORM_PRIORITY, context.getBaseLogger().subLogger("FileOverrideSource"),
-          (paths, threadPriority, logger) -> {
-            throw new IOException("watch service unavailable");
-          });
-      sources.add(source);
+      FileOverrideSourceImpl source = sourceImpl(file, ChangeDetection.WATCHING, Duration.ofMillis(10),
+          failingWatcherFactory(failure));
       RecordingSink sink = new RecordingSink();
       source.start(sink);
       assertEquals("first", flagValue(sink.await(), "flag"));
@@ -471,6 +477,169 @@ public class FileOverrideSourceTest {
           startsWith("ERROR:Unable to watch override files; polling them instead every PT1S"),
           containsString("watch service unavailable"))));
     }
+  }
+
+  private FileOverrideSourceImpl sourceImpl(Path file, ChangeDetection mode, Duration pollInterval,
+      FileOverrideSourceImpl.WatcherFactory watcherFactory) {
+    FileOverrideSourceImpl source = new FileOverrideSourceImpl(
+        Collections.singletonList(file.toAbsolutePath()), FileData.DuplicateKeysHandling.FAIL,
+        mode, pollInterval, FileDataReloader.DEFAULT_RETRY_DELAY,
+        Thread.NORM_PRIORITY, context.getBaseLogger().subLogger("FileOverrideSource"), watcherFactory);
+    sources.add(source);
+    return source;
+  }
+
+  private static FileOverrideSourceImpl.WatcherFactory failingWatcherFactory(Exception failure) {
+    return (paths, threadPriority, logger) -> {
+      if (failure instanceof IOException) {
+        throw (IOException) failure;
+      }
+      throw (RuntimeException) failure;
+    };
+  }
+
+  /**
+   * Records snapshots. While the source applies the first one, inside the initial load and after the
+   * files were read, it writes the file again and then holds the initial load for a time. At the end
+   * of the hold it notes what happened during it.
+   */
+  private final class WriteDuringInitialLoadSink implements OverrideSink {
+    final RecordingSink recorded = new RecordingSink();
+    private final Path file;
+    private final String content;
+    private final long holdMillis;
+    private final AtomicBoolean first = new AtomicBoolean(true);
+    volatile int snapshotsAtEndOfHold = -1;
+    volatile boolean reloadBegunDuringHold;
+
+    WriteDuringInitialLoadSink(Path file, String content, long holdMillis) {
+      this.file = file;
+      this.content = content;
+      this.holdMillis = holdMillis;
+    }
+
+    @Override
+    public void setOverrides(Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>> data) {
+      recorded.setOverrides(data);
+      if (!first.getAndSet(false)) {
+        return;
+      }
+      try {
+        Files.write(file, content.getBytes());
+        Thread.sleep(holdMillis);
+        snapshotsAtEndOfHold = recorded.snapshots.size();
+        reloadBegunDuringHold = logCapture.getMessageStrings().contains(
+            "INFO:Reloading flag data after detecting a change");
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
+  // Change detection starts before the initial load, so a change made right after the load read the
+  // files is applied. With a hold, the reload that the change starts begins during the initial load,
+  // and supplies nothing until the initial load is done.
+  private void appliesAChangeMadeDuringTheInitialLoad(FileOverrideSourceImpl source, Path file, long holdMillis)
+      throws Exception {
+    WriteDuringInitialLoadSink sink = new WriteDuringInitialLoadSink(file, docWith("flag", "second"), holdMillis);
+    source.start(sink);
+
+    assertNotNull("the initial snapshot must be supplied before start returns", sink.recorded.snapshots.peek());
+    if (holdMillis > 0) {
+      assertTrue("a reload must begin during the initial load", sink.reloadBegunDuringHold);
+      assertEquals(1, sink.snapshotsAtEndOfHold);
+    }
+    assertEquals("first", flagValue(sink.recorded.await(), "flag"));
+    assertEquals("second", flagValue(sink.recorded.await(), "flag"));
+  }
+
+  @Test
+  public void pollingAppliesAChangeMadeDuringTheInitialLoad() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path file = write(dir, "overrides.json", docWith("flag", "first"));
+      appliesAChangeMadeDuringTheInitialLoad(
+          sourceImpl(file, ChangeDetection.POLLING, Duration.ofMillis(50), FileDataWatcher::create), file, 0);
+    }
+  }
+
+  @Test
+  public void pollingRunsAReloadThatStartsDuringTheInitialLoadAfterIt() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path file = write(dir, "overrides.json", docWith("flag", "first"));
+      appliesAChangeMadeDuringTheInitialLoad(
+          sourceImpl(file, ChangeDetection.POLLING, Duration.ofMillis(50), FileDataWatcher::create), file, 500);
+    }
+  }
+
+  @Test
+  public void watchingAppliesAChangeMadeDuringTheInitialLoad() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path file = write(dir, "overrides.json", docWith("flag", "first"));
+      appliesAChangeMadeDuringTheInitialLoad(
+          sourceImpl(file, ChangeDetection.WATCHING, Duration.ofSeconds(1), FileDataWatcher::create), file, 0);
+    }
+  }
+
+  @Test
+  public void watchingRunsAReloadThatStartsDuringTheInitialLoadAfterIt() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path file = write(dir, "overrides.json", docWith("flag", "first"));
+      appliesAChangeMadeDuringTheInitialLoad(
+          sourceImpl(file, ChangeDetection.WATCHING, Duration.ofSeconds(1), FileDataWatcher::create), file, 500);
+    }
+  }
+
+  @Test
+  public void fallbackPollingAppliesAChangeMadeDuringTheInitialLoad() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path file = write(dir, "overrides.json", docWith("flag", "first"));
+      appliesAChangeMadeDuringTheInitialLoad(sourceImpl(file, ChangeDetection.WATCHING, Duration.ofMillis(50),
+          failingWatcherFactory(new IOException("watch service unavailable"))), file, 0);
+    }
+  }
+
+  /**
+   * A failure that the reloader cannot report: describing it throws an Error. It escapes the initial
+   * load.
+   */
+  private static final class UndescribableFailureSink implements OverrideSink {
+    @Override
+    public void setOverrides(Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>> data) {
+      throw new IllegalStateException("sink failed") {
+        @Override
+        public String toString() {
+          throw new OutOfMemoryError("simulated");
+        }
+      };
+    }
+  }
+
+  private void startThatThrowsStopsChangeDetection(ChangeDetection mode, String threadPrefix) throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path file = write(dir, "overrides.json", docWith("flag", "first"));
+      int baseline = liveThreadsNamed(threadPrefix);
+      FileOverrideSourceImpl source = sourceImpl(file, mode, Duration.ofMillis(50), FileDataWatcher::create);
+      try {
+        source.start(new UndescribableFailureSink());
+        fail("expected an error");
+      } catch (OutOfMemoryError e) {
+        assertEquals("simulated", e.getMessage());
+      }
+      // The client does not close a source whose start throws an Error.
+      awaitLiveThreadsNamed(threadPrefix, baseline);
+    }
+  }
+
+  @Test
+  public void pollingStartThatThrowsStopsThePoller() throws Exception {
+    startThatThrowsStopsChangeDetection(ChangeDetection.POLLING, "LaunchDarkly-FileDataReloader");
+  }
+
+  @Test
+  public void watchingStartThatThrowsStopsTheWatcher() throws Exception {
+    startThatThrowsStopsChangeDetection(ChangeDetection.WATCHING, "LaunchDarkly-FileDataWatcher");
   }
 
   @Test
