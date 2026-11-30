@@ -12,8 +12,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -35,7 +35,7 @@ final class FileDataPoller implements Closeable {
   private final List<Path> paths;
   private final Runnable onChange;
   private final LDLogger logger;
-  private final ScheduledThreadPoolExecutor executor;
+  private final ScheduledFuture<?> task;
   private final AtomicBoolean closed = new AtomicBoolean(false);
   private List<FileState> last;
 
@@ -47,25 +47,23 @@ final class FileDataPoller implements Closeable {
    * @param interval the time between examinations
    * @param onChange called when any file changed since the previous examination
    * @param logger receives log output about a callback that fails
+   * @param executor runs the examinations and the callback. The caller owns it and shuts it down after
+   *   closing the poller. It can be the executor of the {@link FileDataReloader} that the callback
+   *   triggers.
    */
-  FileDataPoller(List<Path> paths, Duration interval, Runnable onChange, LDLogger logger) {
+  FileDataPoller(List<Path> paths, Duration interval, Runnable onChange, LDLogger logger,
+      ScheduledExecutorService executor) {
     this.paths = new ArrayList<>(paths);
     this.onChange = onChange;
     this.logger = logger;
     this.last = observeAll(this.paths);
-    ThreadFactory threadFactory = runnable -> {
-      Thread t = new Thread(runnable, "LaunchDarkly-FileDataPoller");
-      t.setDaemon(true);
-      return t;
-    };
-    this.executor = new ScheduledThreadPoolExecutor(1, threadFactory);
-    this.executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
     long millis = Math.max(interval.toMillis(), 1);
-    this.executor.scheduleWithFixedDelay(this::examine, millis, millis, TimeUnit.MILLISECONDS);
+    this.task = executor.scheduleWithFixedDelay(this::examine, millis, millis, TimeUnit.MILLISECONDS);
   }
 
   /**
-   * Stops the poller. It does not wait for an examination or a callback that is in progress. A
+   * Stops the poller by cancelling its examinations. The executor keeps running: its owner shuts it
+   * down. Close does not wait for an examination or a callback that is in progress. A
    * file system that does not respond must not block shutdown. As a result, the callback can run
    * one more time shortly after close returns. Consumers tolerate a late call, as they do for a
    * late reload.
@@ -75,7 +73,7 @@ final class FileDataPoller implements Closeable {
     if (closed.getAndSet(true)) {
       return;
     }
-    executor.shutdownNow();
+    task.cancel(false);
   }
 
   private void examine() {

@@ -6,6 +6,7 @@ import com.launchdarkly.logging.LogCapture;
 import com.launchdarkly.logging.Logs;
 import com.launchdarkly.testhelpers.TempDir;
 
+import org.junit.After;
 import org.junit.Test;
 
 import java.nio.file.Files;
@@ -16,6 +17,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -32,6 +34,13 @@ public class FileDataPollerTest {
   private static final long QUIET_MILLIS = 250;
   // Long enough for a rewrite that the poller observed in several steps to be fully reported.
   private static final long SETTLE_MILLIS = 100;
+
+  private final ScheduledThreadPoolExecutor executor = FileDataReloader.newExecutor(Thread.NORM_PRIORITY);
+
+  @After
+  public void shutDownExecutor() {
+    executor.shutdownNow();
+  }
 
   private static void awaitCount(AtomicInteger counter, int expected) throws InterruptedException {
     long deadline = System.currentTimeMillis() + WAIT_MILLIS;
@@ -60,7 +69,8 @@ public class FileDataPollerTest {
     try (TempDir dir = TempDir.create()) {
       Path file = createFile(dir, "a.json", "{}", 1000_000);
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger)) {
+      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger,
+          executor)) {
         Thread.sleep(QUIET_MILLIS);
         assertEquals(0, changes.get());
 
@@ -75,7 +85,8 @@ public class FileDataPollerTest {
     try (TempDir dir = TempDir.create()) {
       Path file = createFile(dir, "a.json", "{}", 1000_000);
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger)) {
+      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger,
+          executor)) {
         rewrite(file, "{\"flagValues\":{}}", 1000_000);
         awaitCount(changes, 1);
       }
@@ -90,7 +101,8 @@ public class FileDataPollerTest {
     try (TempDir dir = TempDir.create()) {
       Path file = createFile(dir, "a.json", "{}", 1000_000);
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger)) {
+      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger,
+          executor)) {
         rewrite(file, "{}", 2000_000);
         awaitCount(changes, 1);
         Thread.sleep(SETTLE_MILLIS);
@@ -106,7 +118,8 @@ public class FileDataPollerTest {
     try (TempDir dir = TempDir.create()) {
       Path file = dir.getPath().resolve("later.json");
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger)) {
+      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger,
+          executor)) {
         Thread.sleep(QUIET_MILLIS);
         assertEquals(0, changes.get());
 
@@ -121,7 +134,8 @@ public class FileDataPollerTest {
     try (TempDir dir = TempDir.create()) {
       Path file = createFile(dir, "a.json", "{}", 1000_000);
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger)) {
+      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger,
+          executor)) {
         Files.delete(file);
         awaitCount(changes, 1);
       }
@@ -135,7 +149,8 @@ public class FileDataPollerTest {
       Path second = createFile(dir, "b.json", "{}", 1000_000);
       List<Path> paths = Arrays.asList(first, second);
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataPoller poller = new FileDataPoller(paths, INTERVAL, changes::incrementAndGet, testLogger)) {
+      try (FileDataPoller poller = new FileDataPoller(paths, INTERVAL, changes::incrementAndGet, testLogger,
+          executor)) {
         rewrite(second, "{}", 2000_000);
         awaitCount(changes, 1);
         rewrite(first, "{}", 2000_000);
@@ -149,10 +164,29 @@ public class FileDataPollerTest {
     try (TempDir dir = TempDir.create()) {
       Path file = createFile(dir, "a.json", "{}", 1000_000);
       AtomicInteger changes = new AtomicInteger();
-      FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger);
+      FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet, testLogger,
+          executor);
       poller.close();
       poller.close(); // idempotent
 
+      rewrite(file, "{}", 2000_000);
+      Thread.sleep(QUIET_MILLIS);
+      assertEquals(0, changes.get());
+    }
+  }
+
+  @Test
+  public void closeLeavesTheExecutorRunningForOtherTasks() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path file = createFile(dir, "a.json", "{}", 1000_000);
+      AtomicInteger changes = new AtomicInteger();
+      FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, changes::incrementAndGet,
+          testLogger, executor);
+      poller.close();
+
+      CountDownLatch ran = new CountDownLatch(1);
+      executor.execute(ran::countDown);
+      assertTrue(ran.await(WAIT_MILLIS, TimeUnit.MILLISECONDS));
       rewrite(file, "{}", 2000_000);
       Thread.sleep(QUIET_MILLIS);
       assertEquals(0, changes.get());
@@ -172,7 +206,7 @@ public class FileDataPollerTest {
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
         }
-      }, testLogger);
+      }, testLogger, executor);
       rewrite(file, "{}", 2000_000);
       assertTrue(entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS));
 
@@ -195,7 +229,7 @@ public class FileDataPollerTest {
           throw new IllegalStateException("consumer failed");
         }
       };
-      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, onChange, logger)) {
+      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, onChange, logger, executor)) {
         // The first change makes the callback throw.
         rewrite(file, "{}", 2000_000);
         awaitCount(changes, 1);

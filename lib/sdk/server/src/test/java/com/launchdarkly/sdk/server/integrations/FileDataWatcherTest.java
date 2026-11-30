@@ -15,6 +15,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -68,11 +69,33 @@ public class FileDataWatcherTest {
       Path file = dir.getPath().resolve("a.json");
       Files.write(file, "{}".getBytes());
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), testLogger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY, testLogger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
         assertEquals(1, changes.get());
+      }
+    }
+  }
+
+  @Test
+  public void workerThreadHasTheConfiguredPriority() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path file = dir.getPath().resolve("a.json");
+      Files.write(file, "{}".getBytes());
+      AtomicInteger changes = new AtomicInteger();
+      AtomicReference<Thread> signalled = new AtomicReference<>();
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.MIN_PRIORITY,
+          testLogger)) {
+        watcher.start(() -> {
+          signalled.set(Thread.currentThread());
+          changes.incrementAndGet();
+        });
+        // Start signals once on the calling thread; a change is signalled on the worker thread.
+        awaitAtLeast(changes, 1);
+        Files.write(file, "{\"flags\":{}}".getBytes());
+        awaitAtLeast(changes, 2);
+        assertEquals(Thread.MIN_PRIORITY, signalled.get().getPriority());
       }
     }
   }
@@ -83,7 +106,7 @@ public class FileDataWatcherTest {
       Path file = dir.getPath().resolve("a.json");
       Files.write(file, "{}".getBytes());
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), testLogger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY, testLogger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
@@ -99,7 +122,7 @@ public class FileDataWatcherTest {
     try (TempDir dir = TempDir.create()) {
       Path file = dir.getPath().resolve("later.json");
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), testLogger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY, testLogger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
@@ -116,7 +139,7 @@ public class FileDataWatcherTest {
       Path file = dir.getPath().resolve("a.json");
       Files.write(file, "{}".getBytes());
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), testLogger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY, testLogger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
@@ -133,7 +156,7 @@ public class FileDataWatcherTest {
       Path file = dir.getPath().resolve("a.json");
       Files.write(file, "{}".getBytes());
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), testLogger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY, testLogger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
@@ -189,7 +212,7 @@ public class FileDataWatcherTest {
       Path file = configured.resolve("a.json");
       link(file, target);
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), testLogger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY, testLogger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
@@ -218,7 +241,7 @@ public class FileDataWatcherTest {
       Path file = configured.resolve("a.json");
       link(file, first.resolve("a.json"));
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), testLogger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY, testLogger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
@@ -244,7 +267,7 @@ public class FileDataWatcherTest {
       Files.createDirectories(dir.getPath().resolve("sub"));
       Files.write(file, "{}".getBytes());
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), testLogger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY, testLogger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
@@ -331,7 +354,7 @@ public class FileDataWatcherTest {
       Path file = dir.getPath().resolve("a.json");
       Files.write(file, "{}".getBytes());
       AtomicInteger changes = new AtomicInteger();
-      FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), testLogger);
+      FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY, testLogger);
       watcher.start(changes::incrementAndGet);
       awaitAtLeast(changes, 1);
       watcher.close();

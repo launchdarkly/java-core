@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -43,12 +44,14 @@ public class FileDataReloaderTest {
   private final LogCapture logCapture = Logs.capture();
   private final LDLogger logger = LDLogger.withAdapter(logCapture, "");
   private final List<FileDataReloader> reloaders = new ArrayList<>();
+  private final ScheduledThreadPoolExecutor executor = FileDataReloader.newExecutor(Thread.NORM_PRIORITY);
 
   @After
   public void closeReloaders() {
     for (FileDataReloader r : reloaders) {
       r.close();
     }
+    executor.shutdownNow();
   }
 
   private static LoadResult resultWithHash(int... values) {
@@ -168,7 +171,7 @@ public class FileDataReloaderTest {
 
   private FileDataReloader reloader(ScriptedLoader loader, RecordingHandler handler,
       Duration debounce, Duration retry, boolean skipUnchanged) {
-    FileDataReloader r = new FileDataReloader(loader, handler, logger, debounce, retry, skipUnchanged);
+    FileDataReloader r = new FileDataReloader(loader, handler, executor, logger, debounce, retry, skipUnchanged);
     reloaders.add(r);
     return r;
   }
@@ -223,14 +226,57 @@ public class FileDataReloaderTest {
   }
 
   @Test
-  public void reloaderThatIsNeverTriggeredStartsNoThread() {
+  public void reloaderThatIsNeverTriggeredSchedulesNothing() {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
     FileDataReloader r = reloader(loader, handler, SHORT, SHORT, true);
 
     r.reloadNow();
 
-    assertFalse(r.hasWorker());
+    assertEquals(0, executor.getTaskCount());
+  }
+
+  @Test
+  public void newExecutorRunsTasksOnADaemonThreadWithThePriority() throws Exception {
+    ScheduledThreadPoolExecutor e = FileDataReloader.newExecutor(Thread.MIN_PRIORITY);
+    try {
+      AtomicReference<Thread> thread = new AtomicReference<>();
+      e.submit(() -> thread.set(Thread.currentThread())).get(WAIT_MILLIS, TimeUnit.MILLISECONDS);
+      assertTrue(thread.get().isDaemon());
+      assertEquals(Thread.MIN_PRIORITY, thread.get().getPriority());
+      assertThat(thread.get().getName(), equalTo("LaunchDarkly-FileDataReloader"));
+    } finally {
+      e.shutdownNow();
+    }
+  }
+
+  @Test
+  public void closeCancelsAPendingReloadAndLeavesTheExecutorRunning() throws Exception {
+    ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).then(resultWithHash(2));
+    RecordingHandler handler = new RecordingHandler();
+    FileDataReloader r = reloader(loader, handler, Duration.ofMillis(200), Duration.ZERO, true);
+    r.reloadNow();
+    r.trigger();
+
+    r.close();
+
+    CountDownLatch ran = new CountDownLatch(1);
+    executor.schedule(ran::countDown, 400, TimeUnit.MILLISECONDS);
+    assertTrue(ran.await(WAIT_MILLIS, TimeUnit.MILLISECONDS));
+    assertEquals(1, loader.calls.get());
+  }
+
+  @Test
+  public void triggerAfterTheExecutorIsShutDownDoesNotThrow() {
+    ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1));
+    RecordingHandler handler = new RecordingHandler();
+    FileDataReloader r = reloader(loader, handler, SHORT, SHORT, true);
+    r.reloadNow();
+    executor.shutdownNow();
+
+    r.trigger();
+
+    assertEquals(1, loader.calls.get());
   }
 
   @Test
@@ -243,7 +289,6 @@ public class FileDataReloaderTest {
     r.trigger();
 
     awaitSize(handler.applied, 2);
-    assertTrue(r.hasWorker());
     assertThat(logCapture.getMessageStrings(), hasItem("INFO:Reloading flag data after detecting a change"));
   }
 
@@ -306,7 +351,6 @@ public class FileDataReloaderTest {
     FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
 
     r.reloadNow();
-    assertTrue(r.hasWorker());
 
     awaitSize(handler.applied, 1);
     assertThat(loader.calls.get(), greaterThanOrEqualTo(3));

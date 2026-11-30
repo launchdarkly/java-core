@@ -90,12 +90,13 @@ final class FileDataWatcher implements Closeable, Runnable {
    * Creates a watcher for the given files. Nothing is watched until {@link #start(Runnable)}.
    *
    * @param filePaths the files to watch, absolute or relative to the working directory
+   * @param threadPriority the priority of the worker thread
    * @param logger the logger
    * @return the watcher
    * @throws IOException if the watch service cannot be created
    */
-  static FileDataWatcher create(Iterable<Path> filePaths, LDLogger logger) throws IOException {
-    return create(filePaths, DEFAULT_DIRECTORY_RETRY_DELAY, logger);
+  static FileDataWatcher create(Iterable<Path> filePaths, int threadPriority, LDLogger logger) throws IOException {
+    return create(filePaths, DEFAULT_DIRECTORY_RETRY_DELAY, threadPriority, logger);
   }
 
   /**
@@ -110,6 +111,11 @@ final class FileDataWatcher implements Closeable, Runnable {
    */
   static FileDataWatcher create(Iterable<Path> filePaths, Duration directoryRetryDelay, LDLogger logger)
       throws IOException {
+    return create(filePaths, directoryRetryDelay, Thread.NORM_PRIORITY, logger);
+  }
+
+  private static FileDataWatcher create(Iterable<Path> filePaths, Duration directoryRetryDelay, int threadPriority,
+      LDLogger logger) throws IOException {
     Set<Path> directoryPaths = new HashSet<>();
     Set<Path> absoluteFilePaths = new HashSet<>();
     for (Path p : filePaths) {
@@ -119,7 +125,7 @@ final class FileDataWatcher implements Closeable, Runnable {
     }
     WatchService ws = FileSystems.getDefault().newWatchService();
     FileDataWatcher watcher = new FileDataWatcher(ws, absoluteFilePaths, directoryPaths, directoryRetryDelay,
-        logger);
+        threadPriority, logger);
     try {
       for (Path d : directoryPaths) {
         watcher.registerOrRememberAsMissing(d);
@@ -137,6 +143,7 @@ final class FileDataWatcher implements Closeable, Runnable {
       Set<Path> watchedFilePaths,
       Set<Path> configuredDirectories,
       Duration directoryRetryDelay,
+      int threadPriority,
       LDLogger logger
   ) {
     this.watchService = watchService;
@@ -146,6 +153,7 @@ final class FileDataWatcher implements Closeable, Runnable {
     this.logger = logger;
     this.thread = new Thread(this, "LaunchDarkly-FileDataWatcher");
     this.thread.setDaemon(true);
+    this.thread.setPriority(threadPriority);
   }
 
   /**
