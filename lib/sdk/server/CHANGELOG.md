@@ -2,6 +2,13 @@
 
 All notable changes to the LaunchDarkly Java SDK will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [7.19.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.0...launchdarkly-java-server-sdk-7.19.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* Drop trackMetric events with a NaN or infinite metric value ([#287](https://github.com/launchdarkly/java-core/issues/287)) ([319a441](https://github.com/launchdarkly/java-core/commit/319a4414d45993a6541388051c41645714b15890))
+
 ## [7.19.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.2...launchdarkly-java-server-sdk-7.19.0) (2026-11-20)
 
 
