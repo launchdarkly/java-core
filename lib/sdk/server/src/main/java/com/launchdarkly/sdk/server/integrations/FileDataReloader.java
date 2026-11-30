@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
@@ -30,6 +32,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * A file whose content is in effect and is found empty may be in the middle of an in-place rewrite.
  * The loader can hold such a file back with {@link EmptiedFileException}: the reloader keeps the
  * current data, reports no failure, and reads the files again when the exception says.
+ * <p>
+ * Debounced and retried reloads run on an executor that the caller owns. The {@link FileDataPoller}
+ * of the same source can share it; {@link #newExecutor(int)} creates one for both.
  * <p>
  * The file data source does not use this class. It keeps its own reload behavior.
  */
@@ -132,6 +137,7 @@ final class FileDataReloader implements Closeable {
 
   private final Loader loader;
   private final Handler handler;
+  private final ScheduledExecutorService executor;
   private final LDLogger logger;
   private final long debounceDelayMillis;
   private final long retryDelayMillis;
@@ -139,7 +145,7 @@ final class FileDataReloader implements Closeable {
   private static final long NO_RETRY = -1;
   private final boolean skipUnchanged;
 
-  // Serializes the load work between reloadNow and the worker thread.
+  // Serializes the load work between reloadNow and the executor.
   private final Object reloadLock = new Object();
   private byte[] lastGoodHash = null;
   private String lastErrorMessage = null;
@@ -147,9 +153,8 @@ final class FileDataReloader implements Closeable {
   // reload lock. It only chooses the log message of the retry that such a load arms.
   private volatile boolean readAgainPending = false;
 
-  // Guards the worker and the two timers.
+  // Guards the two timers.
   private final Object timerLock = new Object();
-  private ScheduledThreadPoolExecutor worker = null;
   private ScheduledFuture<?> debounceFuture = null;
   private ScheduledFuture<?> retryFuture = null;
   // The delay of the latest request to arm a retry, in nanoseconds, or -1 before the first. Visible for
@@ -161,12 +166,12 @@ final class FileDataReloader implements Closeable {
   /**
    * Creates a reloader. The caller performs the initial load with {@link #reloadNow()}, routes
    * change signals to {@link #trigger()}, and calls {@link #close()} when finished.
-   * <p>
-   * The worker thread starts on the first {@link #trigger()} call or the first load that arms a
-   * retry, not here. Construction alone does not start a thread.
    *
    * @param loader performs each full load
    * @param handler receives results and failures
+   * @param executor runs the debounced and retried reloads. The caller owns it and shuts it down after
+   *   closing the reloader. Nothing is scheduled on it before the first {@link #trigger()} call or the
+   *   first load that arms a retry.
    * @param logger receives log output about reloads and failures
    * @param debounceDelay how long to wait after a trigger for further triggers to settle before
    *   reloading. Zero or negative reloads on every trigger without waiting.
@@ -179,6 +184,7 @@ final class FileDataReloader implements Closeable {
   FileDataReloader(
       Loader loader,
       Handler handler,
+      ScheduledExecutorService executor,
       LDLogger logger,
       Duration debounceDelay,
       Duration retryDelay,
@@ -186,10 +192,35 @@ final class FileDataReloader implements Closeable {
   ) {
     this.loader = loader;
     this.handler = handler;
+    this.executor = executor;
     this.logger = logger;
     this.debounceDelayMillis = debounceDelay == null ? 0 : debounceDelay.toMillis();
     this.retryDelayMillis = retryDelay == null ? 0 : retryDelay.toMillis();
     this.skipUnchanged = skipUnchanged;
+  }
+
+  /**
+   * Creates the executor for the reloader of one source and the {@link FileDataPoller} of the same
+   * source. It has one daemon thread, started by the first task, so their work runs one task at a
+   * time. A cancelled task is removed at once, and a delayed task does not run after shutdown.
+   * <p>
+   * The SDK's shared executor is not used: it runs event delivery and other SDK tasks on one thread,
+   * and a file read that does not return would hold all of them up.
+   *
+   * @param threadPriority the priority of the thread
+   * @return the executor. The caller shuts it down.
+   */
+  static ScheduledThreadPoolExecutor newExecutor(int threadPriority) {
+    ThreadFactory threadFactory = runnable -> {
+      Thread t = new Thread(runnable, "LaunchDarkly-FileDataReloader");
+      t.setDaemon(true);
+      t.setPriority(threadPriority);
+      return t;
+    };
+    ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, threadFactory);
+    executor.setRemoveOnCancelPolicy(true);
+    executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+    return executor;
   }
 
   /**
@@ -213,17 +244,17 @@ final class FileDataReloader implements Closeable {
       if (closed.get()) {
         return;
       }
-      ScheduledThreadPoolExecutor executor = ensureWorker();
       if (debounceFuture != null) {
         debounceFuture.cancel(false);
       }
-      debounceFuture = executor.schedule(() -> runReload(false), Math.max(debounceDelayMillis, 0),
-          TimeUnit.MILLISECONDS);
+      debounceFuture = schedule(() -> runReload(false),
+          TimeUnit.MILLISECONDS.toNanos(Math.max(debounceDelayMillis, 0)));
     }
   }
 
   /**
-   * Stops the reloader. It does not wait for a reload that is already in progress. A reload
+   * Stops the reloader and cancels the reloads it has scheduled. The executor keeps running: its owner
+   * shuts it down. Close does not wait for a reload that is already in progress. A reload
    * wedged in a blocking file read must not be able to wedge shutdown. Such a reload may still
    * deliver its result shortly after close returns, and consumers tolerate that. A reload that
    * has not yet reached its callbacks when close is called does not invoke them.
@@ -242,9 +273,6 @@ final class FileDataReloader implements Closeable {
         retryFuture.cancel(false);
         retryFuture = null;
       }
-      if (worker != null) {
-        worker.shutdownNow();
-      }
     }
   }
 
@@ -256,17 +284,6 @@ final class FileDataReloader implements Closeable {
    */
   long getLastRequestedRetryNanos() {
     return lastRequestedRetryNanos;
-  }
-
-  /**
-   * Reports whether the worker thread has been started. Visible for tests.
-   *
-   * @return true if a worker exists
-   */
-  boolean hasWorker() {
-    synchronized (timerLock) {
-      return worker != null;
-    }
   }
 
   /**
@@ -290,21 +307,6 @@ final class FileDataReloader implements Closeable {
     return s.toString();
   }
 
-  private ScheduledThreadPoolExecutor ensureWorker() {
-    if (worker == null) {
-      ThreadFactory threadFactory = runnable -> {
-        Thread t = new Thread(runnable, "LaunchDarkly-FileDataReloader");
-        t.setDaemon(true);
-        return t;
-      };
-      ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, threadFactory);
-      executor.setRemoveOnCancelPolicy(true);
-      executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
-      worker = executor;
-    }
-    return worker;
-  }
-
   private void armRetry(long delayNanos) {
     lastRequestedRetryNanos = delayNanos;
     synchronized (timerLock) {
@@ -315,11 +317,21 @@ final class FileDataReloader implements Closeable {
       if (retryFuture != null && !retryFuture.isDone()) {
         return;
       }
-      retryFuture = ensureWorker().schedule(() -> runReload(true), delayNanos, TimeUnit.NANOSECONDS);
+      retryFuture = schedule(() -> runReload(true), delayNanos);
     }
   }
 
-  // Runs on the worker thread for a debounced or a retried reload.
+  // Called with the timer lock held. Returns null if the executor no longer accepts tasks, which happens
+  // only after its owner has shut it down.
+  private ScheduledFuture<?> schedule(Runnable task, long delayNanos) {
+    try {
+      return executor.schedule(task, delayNanos, TimeUnit.NANOSECONDS);
+    } catch (RejectedExecutionException e) {
+      return null;
+    }
+  }
+
+  // Runs on the executor for a debounced or a retried reload.
   private void runReload(boolean isRetry) {
     try {
       if (isRetry) {

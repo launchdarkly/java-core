@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
@@ -51,12 +52,14 @@ public class FileDataReloaderEmptiedFileTest {
   private final LogCapture logCapture = Logs.capture();
   private final LDLogger logger = LDLogger.withAdapter(logCapture, "");
   private final List<FileDataReloader> reloaders = new ArrayList<>();
+  private final ScheduledThreadPoolExecutor executor = FileDataReloader.newExecutor(Thread.NORM_PRIORITY);
 
   @After
   public void closeReloaders() {
     for (FileDataReloader r : reloaders) {
       r.close();
     }
+    executor.shutdownNow();
   }
 
   /**
@@ -131,7 +134,7 @@ public class FileDataReloaderEmptiedFileTest {
   }
 
   private FileDataReloader reloader(CountingLoader loader, Recorder recorder, Duration retryDelay) {
-    FileDataReloader r = new FileDataReloader(loader, recorder, logger, Duration.ZERO, retryDelay, true);
+    FileDataReloader r = new FileDataReloader(loader, recorder, executor, logger, Duration.ZERO, retryDelay, true);
     reloaders.add(r);
     return r;
   }
