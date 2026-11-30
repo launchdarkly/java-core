@@ -347,7 +347,8 @@ public class FileOverrideSourceTest {
           start(FileOverrides.source().filePaths(file), sink);
           sink.assertNoSnapshot(200);
           assertThat(logCapture.getMessageStrings(), hasItem("ERROR:Unable to load flags: file " + file
-              + ": the file has no content, which is not a JSON document"));
+              + ": the file has no content, which is not a JSON document; to remove its overrides, delete the file"
+              + " or write {}"));
         }
       }
     }
