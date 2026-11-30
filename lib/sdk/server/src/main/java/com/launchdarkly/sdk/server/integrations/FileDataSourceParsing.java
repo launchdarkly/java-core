@@ -190,9 +190,11 @@ abstract class FileDataSourceParsing {
         // Gson finds no value in a file that is empty or white space only, or, since it reads
         // leniently, one that holds only comments. That is not a JSON document. A file that is being
         // rewritten in place can be empty for a moment, and the failure keeps its last good data
-        // until it is complete. The file data source never gets here: it parses a file as JSON only
-        // when the file starts with '{'.
-        throw new FileDataException("the file has no content, which is not a JSON document", null);
+        // until it is complete. The failure is logged once, so the message says how to clear the
+        // overrides. The file data source never gets here: it parses a file as JSON only when the file
+        // starts with '{'.
+        throw new FileDataException("the file has no content, which is not a JSON document;"
+            + " to remove its overrides, delete the file or write {}", null);
       }
       if (!tree.isJsonObject()) {
         // A document such as null or [] holds no flags. The file data source never gets here either.

@@ -327,7 +327,8 @@ public class OverrideFileLoaderTest {
       loader.load(RETRY);
       fail("expected exception for " + file);
     } catch (FileDataException e) {
-      assertEquals("file " + file + ": the file has no content, which is not a JSON document", e.getMessage());
+      assertEquals("file " + file + ": the file has no content, which is not a JSON document; to remove its overrides,"
+          + " delete the file or write {}", e.getMessage());
       assertNull(e.getCause());
     }
   }
