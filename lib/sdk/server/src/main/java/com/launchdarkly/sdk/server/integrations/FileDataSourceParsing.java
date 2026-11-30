@@ -238,8 +238,6 @@ abstract class FileDataSourceParsing {
    * </ul>
    */
   static final class YamlFlagFileParser extends FlagFileParser {
-    private static final Yaml yaml = new Yaml();
-      // Using SafeConstructor disables instantiation of arbitrary classes - https://github.com/launchdarkly/java-server-sdk/issues/288
     private static final Gson gson = new Gson();
     private static final JsonFlagFileParser jsonFileParser = new JsonFlagFileParser();
     
@@ -247,7 +245,12 @@ abstract class FileDataSourceParsing {
     public FlagFileRep parse(InputStream input) throws FileDataException, IOException {
       Object root;
       try {
-        root = yaml.load(input);
+        // A Yaml instance keeps the state of the document that it is loading, so concurrent loads
+        // through one instance corrupt each other. Different files can be parsed at the same time,
+        // for example by two clients, or by a file data source and an override source, so each parse
+        // uses its own instance. SnakeYAML 2 rejects global tags by default, so a document cannot
+        // name a class to instantiate (https://github.com/launchdarkly/java-server-sdk/issues/288).
+        root = new Yaml().load(input);
       } catch (YAMLException e) {
         throw new FileDataException("unable to parse YAML", e);
       }
