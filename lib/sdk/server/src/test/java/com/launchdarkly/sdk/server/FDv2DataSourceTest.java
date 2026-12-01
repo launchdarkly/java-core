@@ -76,15 +76,15 @@ public class FDv2DataSourceTest extends BaseTest {
                     return null;
                 })) {
                     assertTrue(copy.isFdv1Fallback());
-                    assertSame(fallback, copy.getFdv1Fallback());
+                    assertSame(fallback, copy.getFdv1Fallback().get());
                 }
                 assertTrue(completed.get());
             }
         }
         FDv2SourceResult result = FDv2SourceResult.goodbye("no directive", null);
         assertFalse(result.isFdv1Fallback());
-        assertNull(result.withResetThresholdMet().withCompletion(v -> null).getFdv1Fallback());
-        assertNull(FDv2SourceResult.shutdown().getFdv1Fallback());
+        assertFalse(result.withResetThresholdMet().withCompletion(v -> null).getFdv1Fallback().isPresent());
+        assertFalse(FDv2SourceResult.shutdown().getFdv1Fallback().isPresent());
     }
 
     @Test

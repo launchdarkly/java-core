@@ -372,9 +372,9 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                 assertEquals(SourceSignal.GOODBYE, result.getStatus().getState());
                 assertEquals(expected[i] != null, result.isFdv1Fallback());
                 if (expected[i] == null) {
-                    assertNull(result.getFdv1Fallback());
+                    assertFalse(result.getFdv1Fallback().isPresent());
                 } else {
-                    assertEquals(expected[i], result.getFdv1Fallback().getTtl());
+                    assertEquals(expected[i], result.getFdv1Fallback().get().getTtl());
                 }
             }
         }
@@ -397,7 +397,7 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                          Duration.ofMillis(100), StreamingSynchronizerImpl.RESET_THRESHOLD, Thread.NORM_PRIORITY, null)) {
                 FDv2SourceResult result = synchronizer.next().get(5, TimeUnit.SECONDS);
                 assertTrue(result.isFdv1Fallback());
-                assertEquals(expected[i], result.getFdv1Fallback().getTtl());
+                assertEquals(expected[i], result.getFdv1Fallback().get().getTtl());
             }
         }
     }

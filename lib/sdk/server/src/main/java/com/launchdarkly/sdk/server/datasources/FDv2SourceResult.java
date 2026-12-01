@@ -11,6 +11,7 @@ import com.launchdarkly.sdk.server.subsystems.DataStoreTypes.KeyedItems;
 
 import java.io.Closeable;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -172,8 +173,13 @@ public class FDv2SourceResult implements Closeable {
         return changeSet;
     }
 
-    public FDv1Fallback getFdv1Fallback() {
-        return fdv1Fallback;
+    /**
+     * Returns the server directive to fall back to FDv1, if present.
+     *
+     * @return the fallback directive, or an empty Optional if there is no directive
+     */
+    public Optional<FDv1Fallback> getFdv1Fallback() {
+        return Optional.ofNullable(fdv1Fallback);
     }
 
     public boolean isFdv1Fallback() {

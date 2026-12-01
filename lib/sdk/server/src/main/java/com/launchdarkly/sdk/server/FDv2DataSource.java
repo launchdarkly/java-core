@@ -246,7 +246,7 @@ class FDv2DataSource implements DataSource {
                                 dataSourceUpdates.updateStatus(DataSourceStatusProvider.State.VALID, null);
                                 startFuture.complete(true);
                                 if (result.isFdv1Fallback()) {
-                                    return InitializerOutcome.fallbackToFDv1(null, result.getFdv1Fallback());
+                                    return InitializerOutcome.fallbackToFDv1(null, result.getFdv1Fallback().get());
                                 }
                                 return InitializerOutcome.completed();
                             }
@@ -282,7 +282,7 @@ class FDv2DataSource implements DataSource {
                     // to the FDv1 fallback synchronizer; the eventual VALID status will come
                     // from the FDv1 synchronizer once it serves a full payload.
                     if (result.isFdv1Fallback()) {
-                        return InitializerOutcome.fallbackToFDv1(fallbackErrorInfo, result.getFdv1Fallback());
+                        return InitializerOutcome.fallbackToFDv1(fallbackErrorInfo, result.getFdv1Fallback().get());
                     }
                 }
             } catch (ExecutionException | InterruptedException | CancellationException e) {
@@ -459,13 +459,13 @@ class FDv2DataSource implements DataSource {
                                 if (result.isFdv1Fallback()) {
                                     if (sourceManager.isCurrentSynchronizerFDv1Fallback()) {
                                         // A directive during the FDv1 fallback replaces its TTL, and FDv1 keeps running.
-                                        Duration fallbackTTL = fallbackTTL(result.getFdv1Fallback());
+                                        Duration fallbackTTL = fallbackTTL(result.getFdv1Fallback().get());
                                         sourceManager.startFDv1Fallback(MonotonicTime.now().plus(fallbackTTL));
                                         logger.info("Retrying the configured synchronizers in {}s.", fallbackTTL.getSeconds());
                                     } else {
                                         // A directive to fall back to FDv1 ends the run of an FDv2 synchronizer.
                                         fallBackToFDv1(
-                                                fallbackTTL(result.getFdv1Fallback()),
+                                                fallbackTTL(result.getFdv1Fallback().get()),
                                                 result.getStatus() != null ? result.getStatus().getErrorInfo() : null);
                                         // The directive takes over, so there is no failover delay after a park.
                                         parked = false;
