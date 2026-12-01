@@ -295,24 +295,13 @@ final class FileDataReloader implements Closeable {
   }
 
   /**
-   * Formats a failure for logging. The exception's own description requires a cause, and a
-   * duplicate key failure has none, so this builds the text from the parts that are present.
+   * Formats a failure for logging.
    *
    * @param e the failure
    * @return the message, followed by the cause in brackets when there is one
    */
   static String describe(FileDataException e) {
-    StringBuilder s = new StringBuilder();
-    if (e.getMessage() != null) {
-      s.append(e.getMessage());
-    }
-    if (e.getCause() != null) {
-      if (s.length() > 0) {
-        s.append(" ");
-      }
-      s.append("[").append(e.getCause().toString()).append("]");
-    }
-    return s.toString();
+    return e.getDescription();
   }
 
   private void armRetry(long delayNanos) {

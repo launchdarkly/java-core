@@ -446,6 +446,20 @@ public class OverrideFileLoaderTest {
   }
 
   @Test
+  public void yamlParseFailureIsLoggedWithoutTheContentOfTheFile() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path file = write(dir, "a.yaml", "flagValues:\n  flag: [alice@example.com\n  other: 1\n");
+      try {
+        loader(file).load(Duration.ZERO);
+        fail("expected a parse failure");
+      } catch (FileDataException e) {
+        assertEquals("file " + file + ": unable to parse YAML: while parsing a flow sequence (line 2, column 9):"
+            + " expected ',' or ']', but got : (line 3, column 8)", FileDataReloader.describe(e));
+      }
+    }
+  }
+
+  @Test
   public void emptyOrWhiteSpaceJsonFileFailsToParse() throws Exception {
     try (TempDir dir = TempDir.create()) {
       // A file with no extension or another extension is JSON, so it gets the same rule.

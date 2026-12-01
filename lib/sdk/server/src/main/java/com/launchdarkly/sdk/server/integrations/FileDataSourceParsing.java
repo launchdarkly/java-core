@@ -11,7 +11,10 @@ import com.launchdarkly.sdk.server.subsystems.DataStoreTypes.ItemDescriptor;
 
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.error.Mark;
+import org.yaml.snakeyaml.error.MarkedYAMLException;
 import org.yaml.snakeyaml.error.YAMLException;
+import org.yaml.snakeyaml.reader.ReaderException;
 import org.yaml.snakeyaml.reader.UnicodeReader;
 import org.yaml.snakeyaml.representer.Representer;
 
@@ -52,9 +55,13 @@ abstract class FileDataSourceParsing {
       StringBuilder s = new StringBuilder();
       if (getMessage() != null) {
         s.append(getMessage());
-        s.append(" ");
       }
-      s.append("[").append(getCause().toString()).append("]");
+      if (getCause() != null) {
+        if (s.length() > 0) {
+          s.append(" ");
+        }
+        s.append("[").append(getCause().toString()).append("]");
+      }
       if (source != null) {
         s.append(": ").append(source.toString());
       }
@@ -252,7 +259,11 @@ abstract class FileDataSourceParsing {
         // name a class to instantiate (https://github.com/launchdarkly/java-server-sdk/issues/288).
         root = new Yaml().load(input);
       } catch (YAMLException e) {
-        throw new FileDataException("unable to parse YAML", e);
+        // The message of a SnakeYAML exception quotes the lines of the file around the error. Those lines
+        // can hold context keys or other data from the file. The failure is logged, and the file data
+        // source also reports it in its status. So the message names only the problem and its position,
+        // and the SnakeYAML exception is not kept as the cause.
+        throw new FileDataException(describe(e), null);
       }
       if (root == null) {
         // Empty content, or content with only comments or document markers, holds no document. It has
@@ -260,6 +271,39 @@ abstract class FileDataSourceParsing {
         return FlagFileRep.NO_DOCUMENT;
       }
       return jsonFileParser.parseJson(gson.toJsonTree(root));
+    }
+
+    private static String describe(YAMLException e) {
+      StringBuilder s = new StringBuilder("unable to parse YAML");
+      if (e instanceof MarkedYAMLException) {
+        MarkedYAMLException m = (MarkedYAMLException) e;
+        // SnakeYAML gives the context first, for example "while parsing a flow sequence", and then the
+        // problem, for example "expected ',' or ']'".
+        appendPart(s, m.getContext(), m.getContextMark());
+        appendPart(s, m.getProblem(), m.getProblemMark());
+      } else if (e instanceof ReaderException) {
+        // The document holds a character that YAML does not allow, such as a control character. The code
+        // point identifies the character without the text around it.
+        ReaderException r = (ReaderException) e;
+        appendPart(s, r.getMessage() + " (code point 0x"
+            + Integer.toHexString(r.getCodePoint()).toUpperCase(Locale.ROOT)
+            + " at position " + r.getPosition() + ")", null);
+      } else {
+        // An error without a position, such as a document that nests too deeply.
+        appendPart(s, e.getMessage(), null);
+      }
+      return s.toString();
+    }
+
+    private static void appendPart(StringBuilder s, String text, Mark mark) {
+      if (text == null) {
+        return;
+      }
+      s.append(": ").append(text);
+      if (mark != null) {
+        // A mark counts lines and columns from zero.
+        s.append(" (line ").append(mark.getLine() + 1).append(", column ").append(mark.getColumn() + 1).append(")");
+      }
     }
   }
 
