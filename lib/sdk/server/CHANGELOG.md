@@ -2,6 +2,13 @@
 
 All notable changes to the LaunchDarkly Java SDK will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [7.19.2](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.1...launchdarkly-java-server-sdk-7.19.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* Tolerate status updates with no error in the data source outage tracker ([#293](https://github.com/launchdarkly/java-core/issues/293)) ([240fd36](https://github.com/launchdarkly/java-core/commit/240fd362ff15b0d9150af79a934a55853af7d516))
+
 ## [7.19.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.0...launchdarkly-java-server-sdk-7.19.1) (2026-11-30)
 
 
