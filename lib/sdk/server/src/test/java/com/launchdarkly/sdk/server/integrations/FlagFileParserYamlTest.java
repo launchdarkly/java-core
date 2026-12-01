@@ -56,6 +56,15 @@ public class FlagFileParserYamlTest extends FlagFileParserTestBase {
     assertParseFails(doc.toString(), "unable to parse YAML: Nesting Depth exceeded max 50");
   }
 
+  @Test
+  public void valueThatDoesNotMatchItsTagIsDescribedWithoutTheValue() throws Exception {
+    for (String value : new String[] { "!!int alice@example.com", "!!float alice@example.com",
+        "!!timestamp alice@example.com", "!!binary alice@example.com", "!!set [alice@example.com]" }) {
+      assertParseFails("flagValues:\n  flag: " + value + "\n",
+          "unable to parse YAML: a value cannot be converted to the type that its tag names");
+    }
+  }
+
   private void assertParseFails(String doc, String expectedMessage) throws Exception {
     try {
       new YamlFlagFileParser().parse(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8)));

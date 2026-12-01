@@ -247,6 +247,8 @@ abstract class FileDataSourceParsing {
   static final class YamlFlagFileParser extends FlagFileParser {
     private static final Gson gson = new Gson();
     private static final JsonFlagFileParser jsonFileParser = new JsonFlagFileParser();
+    private static final String TAG_MISMATCH =
+        "unable to parse YAML: a value cannot be converted to the type that its tag names";
     
     @Override
     public FlagFileRep parse(InputStream input) throws FileDataException, IOException {
@@ -264,6 +266,10 @@ abstract class FileDataSourceParsing {
         // source also reports it in its status. So the message names only the problem and its position,
         // and the SnakeYAML exception is not kept as the cause.
         throw new FileDataException(describe(e), null);
+      } catch (IllegalArgumentException | ClassCastException e) {
+        // A value with an explicit tag, such as "!!int", that SnakeYAML cannot convert to that type. The
+        // exception has no position, and its message can quote the value. Implicit types do not cause it.
+        throw new FileDataException(TAG_MISMATCH, null);
       }
       if (root == null) {
         // Empty content, or content with only comments or document markers, holds no document. It has
@@ -288,6 +294,9 @@ abstract class FileDataSourceParsing {
         appendPart(s, r.getMessage() + " (code point 0x"
             + Integer.toHexString(r.getCodePoint()).toUpperCase(Locale.ROOT)
             + " at position " + r.getPosition() + ")", null);
+      } else if (e.getMessage() != null && e.getMessage().startsWith("Unexpected timestamp")) {
+        // A value with the tag "!!timestamp" that is not a timestamp. The message quotes the value.
+        return TAG_MISMATCH;
       } else {
         // An error without a position, such as a document that nests too deeply.
         appendPart(s, e.getMessage(), null);
