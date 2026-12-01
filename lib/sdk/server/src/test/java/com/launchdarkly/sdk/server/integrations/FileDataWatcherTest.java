@@ -12,12 +12,19 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.WatchService;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
+import static java.nio.file.StandardWatchEventKinds.ENTRY_CREATE;
+import static java.nio.file.StandardWatchEventKinds.ENTRY_DELETE;
+import static java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -29,13 +36,21 @@ public class FileDataWatcherTest {
   private static final Duration DIRECTORY_RETRY = Duration.ofMillis(50);
 
   private static void awaitAtLeast(AtomicInteger counter, int expected) throws InterruptedException {
+    awaitAtLeast(counter, expected, "change signals");
+  }
+
+  private static void awaitAtLeast(AtomicInteger counter, int expected, String what) throws InterruptedException {
     long deadline = System.currentTimeMillis() + WAIT_MILLIS;
     while (counter.get() < expected) {
       if (System.currentTimeMillis() > deadline) {
-        throw new AssertionError("timed out waiting for " + expected + " change signals, got " + counter.get());
+        throw new AssertionError("timed out waiting for " + expected + " " + what + ", got " + counter.get());
       }
       Thread.sleep(10);
     }
+  }
+
+  private static void register(Path directory, WatchService watchService) throws IOException {
+    directory.register(watchService, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE);
   }
 
   // Creates a symbolic link, or skips the test where the platform or the account cannot create one,
@@ -327,6 +342,94 @@ public class FileDataWatcherTest {
         Files.createDirectory(sub);
         Files.write(file, "{}".getBytes());
         // The file is reported even though its directory did not exist when watching began.
+        awaitAtLeast(changes, 2);
+      }
+    }
+  }
+
+  @Test
+  public void exceptionFromARegistrationAttemptIsRetriedOnTheSchedule() throws Exception {
+    // A directory that cannot be registered is not watched yet, as when it does not exist. That is
+    // not an unexpected error, and each attempt is not logged again.
+    LogCapture logCapture = Logs.capture();
+    retryOfAMissingDirectorySurvives(() -> new SecurityException("access denied"), LDLogger.withAdapter(logCapture, ""));
+    assertFalse(logCapture.getMessages().stream().anyMatch(m -> m.getLevel() == LDLogLevel.ERROR));
+  }
+
+  @Test
+  public void errorFromARegistrationAttemptIsLoggedAndRetriedOnTheSchedule() throws Exception {
+    // An Error passes every handler for a failed registration and reaches the worker's last guard.
+    LogCapture logCapture = Logs.capture();
+    retryOfAMissingDirectorySurvives(() -> new Error("simulated"), LDLogger.withAdapter(logCapture, ""));
+    assertTrue(logCapture.getMessages().stream().anyMatch(m -> m.getLevel() == LDLogLevel.ERROR
+        && m.getText().contains("Unexpected error while watching files for changes")));
+  }
+
+  // A missing directory is created, but registering it fails until the test allows it. The worker
+  // must keep trying on its schedule, not stop and not try again at once, and then watch it.
+  private static void retryOfAMissingDirectorySurvives(Supplier<Throwable> failure, LDLogger logger)
+      throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path sub = dir.getPath().resolve("later");
+      Path file = sub.resolve("a.json");
+      AtomicBoolean denied = new AtomicBoolean(true);
+      AtomicInteger deniedAttempts = new AtomicInteger();
+      FileDataWatcher.Registrar registrar = (directory, watchService) -> {
+        if (Files.isDirectory(directory) && denied.get()) {
+          deniedAttempts.incrementAndGet();
+          Throwable t = failure.get();
+          if (t instanceof Error) {
+            throw (Error) t;
+          }
+          throw (RuntimeException) t;
+        }
+        register(directory, watchService);
+      };
+      AtomicInteger changes = new AtomicInteger();
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY, registrar,
+          logger)) {
+        watcher.start(changes::incrementAndGet);
+        awaitAtLeast(changes, 1);
+
+        Files.createDirectory(sub);
+        awaitAtLeast(deniedAttempts, 3, "registration attempts");
+        Thread.sleep(QUIET_MILLIS);
+        // About one attempt for each retry delay. An attempt repeated at once would make thousands.
+        int attempts = deniedAttempts.get();
+        assertTrue("attempts: " + attempts, attempts < 50);
+
+        denied.set(false);
+        Files.write(file, "{}".getBytes());
+        awaitAtLeast(changes, 2);
+      }
+    }
+  }
+
+  @Test
+  public void linkTargetDirectoryThatCannotBeWatchedDoesNotStopWatching() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path conf = Files.createDirectory(dir.getPath().resolve("conf"));
+      Path data = Files.createDirectory(dir.getPath().resolve("data"));
+      Files.write(data.resolve("a.json"), "{}".getBytes());
+      Files.write(data.resolve("b.json"), "{}".getBytes());
+      Path file = conf.resolve("a.json");
+      link(file, data.resolve("a.json"));
+      Path deniedDirectory = data.toRealPath();
+      FileDataWatcher.Registrar registrar = (directory, watchService) -> {
+        if (directory.equals(deniedDirectory)) {
+          throw new SecurityException("access denied");
+        }
+        register(directory, watchService);
+      };
+      AtomicInteger changes = new AtomicInteger();
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY, registrar,
+          testLogger)) {
+        watcher.start(changes::incrementAndGet);
+        awaitAtLeast(changes, 1);
+        Thread.sleep(QUIET_MILLIS);
+
+        // The configured directory is still watched, so pointing the link at another file is reported.
+        swapLink(file, data.resolve("b.json"));
         awaitAtLeast(changes, 2);
       }
     }

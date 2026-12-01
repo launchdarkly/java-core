@@ -82,17 +82,17 @@ final class FileDataPoller implements Closeable {
     if (closed.get()) {
       return;
     }
-    List<FileState> current = observeAll(paths);
-    boolean changed = !current.equals(last);
-    last = current;
-    if (changed && !closed.get()) {
-      try {
+    try {
+      List<FileState> current = observeAll(paths);
+      boolean changed = !current.equals(last);
+      last = current;
+      if (changed && !closed.get()) {
         onChange.run();
-      } catch (RuntimeException e) {
-        // The executor would otherwise cancel the repeating task and the poller would go quiet.
-        logger.error("Unexpected error while handling a file change: {}", LogValues.exceptionSummary(e));
-        logger.debug(LogValues.exceptionTrace(e));
       }
+    } catch (RuntimeException | Error e) {
+      // The executor would otherwise cancel the repeating task and the poller would go quiet.
+      logger.error("Unexpected error while examining files for changes: {}", LogValues.exceptionSummary(e));
+      logger.debug(LogValues.exceptionTrace(e));
     }
   }
 
