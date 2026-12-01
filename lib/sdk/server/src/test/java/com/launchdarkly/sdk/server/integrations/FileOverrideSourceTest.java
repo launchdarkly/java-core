@@ -32,8 +32,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -619,7 +621,7 @@ public class FileOverrideSourceTest {
   private void startThatThrowsStopsChangeDetection(ChangeDetection mode, String threadPrefix) throws Exception {
     try (TempDir dir = TempDir.create()) {
       Path file = write(dir, "overrides.json", docWith("flag", "first"));
-      int baseline = liveThreadsNamed(threadPrefix);
+      Set<Thread> before = liveThreadsNamed(threadPrefix);
       FileOverrideSourceImpl source = sourceImpl(file, mode, Duration.ofMillis(50), FileDataWatcher::create);
       try {
         source.start(new UndescribableFailureSink());
@@ -628,7 +630,7 @@ public class FileOverrideSourceTest {
         assertEquals("simulated", e.getMessage());
       }
       // The client does not close a source whose start throws an Error.
-      awaitLiveThreadsNamed(threadPrefix, baseline);
+      awaitNewLiveThreadsNamed(threadPrefix, before, 0);
     }
   }
 
@@ -715,21 +717,31 @@ public class FileOverrideSourceTest {
     }
   }
 
-  private static int liveThreadsNamed(String prefix) {
-    int count = 0;
+  private static Set<Thread> liveThreadsNamed(String prefix) {
+    Set<Thread> threads = new HashSet<>();
     for (Thread t : Thread.getAllStackTraces().keySet()) {
       if (t.isAlive() && t.getName().startsWith(prefix)) {
-        count++;
+        threads.add(t);
       }
     }
-    return count;
+    return threads;
   }
 
-  private static void awaitLiveThreadsNamed(String prefix, int expected) throws InterruptedException {
+  private static int newLiveThreadsNamed(String prefix, Set<Thread> before) {
+    Set<Thread> threads = liveThreadsNamed(prefix);
+    threads.removeAll(before);
+    return threads.size();
+  }
+
+  // Counts only the threads that were not alive before, so that a thread of an earlier test that ends
+  // in the meantime does not change the count.
+  private static void awaitNewLiveThreadsNamed(String prefix, Set<Thread> before, int expected)
+      throws InterruptedException {
     long deadline = System.currentTimeMillis() + WAIT_MILLIS;
-    while (liveThreadsNamed(prefix) != expected) {
+    while (newLiveThreadsNamed(prefix, before) != expected) {
       if (System.currentTimeMillis() > deadline) {
-        fail("expected " + expected + " live threads named " + prefix + " but found " + liveThreadsNamed(prefix));
+        fail("expected " + expected + " new live threads named " + prefix + " but found "
+            + newLiveThreadsNamed(prefix, before));
       }
       Thread.sleep(20);
     }
@@ -738,17 +750,17 @@ public class FileOverrideSourceTest {
   private void closeReleasesThreads(ChangeDetection mode, String threadPrefix) throws Exception {
     try (TempDir dir = TempDir.create()) {
       Path file = write(dir, "overrides.json", docWith("flag", "first"));
-      int baseline = liveThreadsNamed(threadPrefix);
+      Set<Thread> before = liveThreadsNamed(threadPrefix);
       RecordingSink sink = new RecordingSink();
       OverrideSource source = start(FileOverrides.source().filePaths(file).changeDetection(mode)
           .pollInterval(Duration.ofSeconds(1)), sink);
       sink.await();
-      awaitLiveThreadsNamed(threadPrefix, baseline + 1);
+      awaitNewLiveThreadsNamed(threadPrefix, before, 1);
 
       source.close();
       source.close();
 
-      awaitLiveThreadsNamed(threadPrefix, baseline);
+      awaitNewLiveThreadsNamed(threadPrefix, before, 0);
       Files.write(file, docWith("flag", "second").getBytes());
       sink.assertNoSnapshot(1500);
     }
