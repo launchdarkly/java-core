@@ -36,7 +36,10 @@ import static java.nio.file.StandardWatchEventKinds.OVERFLOW;
  * parent directory of every file. A file that does not exist yet is reported when it appears. A
  * directory that does not exist, or that is deleted while it is watched, is not an error. The
  * watcher tries to register it again on a fixed schedule until it exists, and then signals one
- * change so that a file written to it in the meantime is picked up.
+ * change so that a file written to it in the meantime is picked up. A directory that is replaced
+ * while it is watched, for example by renaming another directory to its name, is neither missing nor
+ * deleted. On Linux the watch stays with the directory that was renamed away, so the replacement is
+ * not followed; polling covers that deployment.
  * <p>
  * A configured file can be a symbolic link. A mounted Kubernetes ConfigMap, for example, links each
  * file through a {@code ..data} link that is swapped to a new directory on every update, so the
