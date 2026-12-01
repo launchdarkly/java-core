@@ -66,7 +66,8 @@ final class FileDataWatcher implements Closeable, Runnable {
   static final Duration DEFAULT_DIRECTORY_RETRY_DELAY = Duration.ofSeconds(1);
 
   /**
-   * Registers a directory with a watch service. Visible for tests, which make registration fail.
+   * Registers a directory with a watch service. Visible for tests, which make registration fail or
+   * register with a watch service of their own.
    */
   interface Registrar {
     void register(Path directory, WatchService watchService) throws IOException;
@@ -110,7 +111,8 @@ final class FileDataWatcher implements Closeable, Runnable {
    * @throws IOException if the watch service cannot be created
    */
   static FileDataWatcher create(Iterable<Path> filePaths, int threadPriority, LDLogger logger) throws IOException {
-    return create(filePaths, DEFAULT_DIRECTORY_RETRY_DELAY, threadPriority, DEFAULT_REGISTRAR, logger);
+    return create(filePaths, DEFAULT_DIRECTORY_RETRY_DELAY, threadPriority, FileSystems.getDefault().newWatchService(),
+        DEFAULT_REGISTRAR, logger);
   }
 
   /**
@@ -125,26 +127,29 @@ final class FileDataWatcher implements Closeable, Runnable {
    */
   static FileDataWatcher create(Iterable<Path> filePaths, Duration directoryRetryDelay, LDLogger logger)
       throws IOException {
-    return create(filePaths, directoryRetryDelay, Thread.NORM_PRIORITY, DEFAULT_REGISTRAR, logger);
+    return create(filePaths, directoryRetryDelay, Thread.NORM_PRIORITY, FileSystems.getDefault().newWatchService(),
+        DEFAULT_REGISTRAR, logger);
   }
 
   /**
-   * Creates a watcher that registers directories through the given registrar. Visible for tests.
+   * Creates a watcher that takes changes from the given watch service and registers directories
+   * through the given registrar. Visible for tests.
    *
    * @param filePaths the files to watch, absolute or relative to the working directory
    * @param directoryRetryDelay the time between registration attempts for a missing directory
-   * @param registrar registers each directory
+   * @param watchService the watch service, which the watcher closes
+   * @param registrar registers each directory with the watch service
    * @param logger the logger
    * @return the watcher
-   * @throws IOException if the watch service cannot be created
+   * @throws IOException if creation fails and the watch service then fails to close
    */
-  static FileDataWatcher create(Iterable<Path> filePaths, Duration directoryRetryDelay, Registrar registrar,
-      LDLogger logger) throws IOException {
-    return create(filePaths, directoryRetryDelay, Thread.NORM_PRIORITY, registrar, logger);
+  static FileDataWatcher create(Iterable<Path> filePaths, Duration directoryRetryDelay, WatchService watchService,
+      Registrar registrar, LDLogger logger) throws IOException {
+    return create(filePaths, directoryRetryDelay, Thread.NORM_PRIORITY, watchService, registrar, logger);
   }
 
   private static FileDataWatcher create(Iterable<Path> filePaths, Duration directoryRetryDelay, int threadPriority,
-      Registrar registrar, LDLogger logger) throws IOException {
+      WatchService ws, Registrar registrar, LDLogger logger) throws IOException {
     Set<Path> directoryPaths = new HashSet<>();
     Set<Path> absoluteFilePaths = new HashSet<>();
     for (Path p : filePaths) {
@@ -152,7 +157,6 @@ final class FileDataWatcher implements Closeable, Runnable {
       absoluteFilePaths.add(absolutePath);
       directoryPaths.add(absolutePath.getParent());
     }
-    WatchService ws = FileSystems.getDefault().newWatchService();
     FileDataWatcher watcher = new FileDataWatcher(ws, registrar, absoluteFilePaths, directoryPaths,
         directoryRetryDelay, threadPriority, logger);
     try {
@@ -259,7 +263,11 @@ final class FileDataWatcher implements Closeable, Runnable {
     // Without the reset, the watch on this key stops working. The reset fails when the key is no
     // longer valid, which means that the directory was deleted. The watch on a configured directory
     // is gone, so the directory is registered again once it exists. The directory of a link's target
-    // is not registered again: it is watched only while a configured link leads into it.
+    // is not registered again: it is watched only while a configured link leads into it. Either way
+    // the configured files are compared with what was last observed, because the key can come with
+    // no events. On macOS the JDK's watch service examines each directory on an interval. When a
+    // directory is gone, it cancels the key and signals it without an event for the files that were
+    // in the directory.
     if (!key.reset() && !stopped.get() && key.watchable() instanceof Path) {
       Path directory = (Path) key.watchable();
       if (configuredDirectories.contains(directory)) {
@@ -267,8 +275,8 @@ final class FileDataWatcher implements Closeable, Runnable {
         rememberAsMissing(directory);
       } else {
         targetDirectories.remove(directory);
-        otherEntryChanged = true;
       }
+      otherEntryChanged = true;
     }
     // Observe the configured files after every event, so that what a later event is compared with
     // is current, and so that a link that now leads into another directory has it watched.

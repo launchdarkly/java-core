@@ -9,12 +9,23 @@ import com.launchdarkly.testhelpers.TempDir;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.nio.file.ClosedWatchServiceException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.WatchEvent;
+import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
+import java.nio.file.Watchable;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -25,6 +36,7 @@ import static java.nio.file.StandardWatchEventKinds.ENTRY_DELETE;
 import static java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -327,6 +339,149 @@ public class FileDataWatcherTest {
     }
   }
 
+  // On macOS the JDK's watch service examines each directory on an interval. When a directory is
+  // gone, it cancels the key and signals it with no events, also for the files that were in it. The
+  // scripted watch service delivers such a key, so these tests run the same way on every platform.
+
+  @Test
+  public void configuredDirectoryGoneWithItsFileSignalsChangeWhenItsKeyHasNoEvents() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path sub = Files.createDirectory(dir.getPath().resolve("sub"));
+      Path file = sub.resolve("a.json");
+      Files.write(file, "{}".getBytes());
+      ScriptedWatchService watchService = new ScriptedWatchService();
+      AtomicInteger changes = new AtomicInteger();
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY,
+          watchService, watchService.registrar(), testLogger)) {
+        watcher.start(changes::incrementAndGet);
+        awaitAtLeast(changes, 1);
+
+        Files.delete(file);
+        Files.delete(sub);
+        watchService.signalGone(sub);
+        // The file is gone, so a reload must remove its overrides.
+        awaitAtLeast(changes, 2);
+
+        // The directory is registered again once it exists.
+        Files.createDirectory(sub);
+        Files.write(file, "{}".getBytes());
+        awaitAtLeast(changes, 3);
+      }
+    }
+  }
+
+  @Test
+  public void configuredDirectoryGoneWithoutTheFileDoesNotSignal() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path sub = Files.createDirectory(dir.getPath().resolve("sub"));
+      Path file = sub.resolve("a.json");
+      ScriptedWatchService watchService = new ScriptedWatchService();
+      AtomicInteger changes = new AtomicInteger();
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY,
+          watchService, watchService.registrar(), testLogger)) {
+        watcher.start(changes::incrementAndGet);
+        awaitAtLeast(changes, 1);
+
+        Files.delete(sub);
+        watchService.signalGone(sub);
+        // The worker handled the key once it tries to register the directory again.
+        int attemptsBefore = watchService.registrationAttempts.get();
+        awaitAtLeast(watchService.registrationAttempts, attemptsBefore + 1, "registration attempts");
+        // The file did not exist before, so nothing changed that needs a reload.
+        assertEquals(1, changes.get());
+      }
+    }
+  }
+
+  // A watch service that signals a key only when the test says that its directory is gone.
+  private static final class ScriptedWatchService implements WatchService {
+    final AtomicInteger registrationAttempts = new AtomicInteger();
+    private final Map<Path, ScriptedKey> keys = new ConcurrentHashMap<>();
+    private final LinkedBlockingQueue<WatchKey> signalled = new LinkedBlockingQueue<>();
+    private volatile boolean closed;
+
+    // Registers like the real watch service: a directory that does not exist cannot be registered.
+    FileDataWatcher.Registrar registrar() {
+      return (directory, watchService) -> {
+        registrationAttempts.incrementAndGet();
+        if (!Files.isDirectory(directory)) {
+          throw new NoSuchFileException(directory.toString());
+        }
+        keys.put(directory, new ScriptedKey(directory));
+      };
+    }
+
+    void signalGone(Path directory) {
+      ScriptedKey key = keys.get(directory.toAbsolutePath().normalize());
+      assertNotNull("directory is not registered: " + directory, key);
+      key.cancel();
+      signalled.add(key);
+    }
+
+    @Override
+    public void close() {
+      closed = true;
+    }
+
+    @Override
+    public WatchKey poll() {
+      checkOpen();
+      return signalled.poll();
+    }
+
+    @Override
+    public WatchKey poll(long timeout, TimeUnit unit) throws InterruptedException {
+      checkOpen();
+      return signalled.poll(timeout, unit);
+    }
+
+    @Override
+    public WatchKey take() throws InterruptedException {
+      checkOpen();
+      return signalled.take();
+    }
+
+    private void checkOpen() {
+      if (closed) {
+        throw new ClosedWatchServiceException();
+      }
+    }
+  }
+
+  private static final class ScriptedKey implements WatchKey {
+    private final Path directory;
+    private volatile boolean valid = true;
+
+    ScriptedKey(Path directory) {
+      this.directory = directory;
+    }
+
+    @Override
+    public boolean isValid() {
+      return valid;
+    }
+
+    @Override
+    public List<WatchEvent<?>> pollEvents() {
+      return Collections.emptyList();
+    }
+
+    @Override
+    public boolean reset() {
+      return valid;
+    }
+
+    @Override
+    public void cancel() {
+      valid = false;
+    }
+
+    @Override
+    public Watchable watchable() {
+      return directory;
+    }
+  }
+
   @Test
   public void directoryMissingAtStartIsWatchedOnceItExists() throws Exception {
     try (TempDir dir = TempDir.create()) {
@@ -386,8 +541,8 @@ public class FileDataWatcherTest {
         register(directory, watchService);
       };
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY, registrar,
-          logger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY,
+          FileSystems.getDefault().newWatchService(), registrar, logger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
 
@@ -422,8 +577,8 @@ public class FileDataWatcherTest {
         register(directory, watchService);
       };
       AtomicInteger changes = new AtomicInteger();
-      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY, registrar,
-          testLogger)) {
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY,
+          FileSystems.getDefault().newWatchService(), registrar, testLogger)) {
         watcher.start(changes::incrementAndGet);
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
