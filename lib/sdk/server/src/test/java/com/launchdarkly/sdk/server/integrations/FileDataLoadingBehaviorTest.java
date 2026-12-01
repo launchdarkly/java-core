@@ -19,8 +19,7 @@ import static org.junit.Assert.fail;
 /**
  * Pins the error behavior of the file data source's loader. A document that parses but holds a flag
  * that the data model rejects is not a file data error: the deserialization exception escapes as it
- * always has. The exception description requires a cause. The override source has its own loader
- * with different rules.
+ * always has. The override source has its own loader with different rules.
  */
 @SuppressWarnings("javadoc")
 public class FileDataLoadingBehaviorTest {
@@ -63,18 +62,12 @@ public class FileDataLoadingBehaviorTest {
   }
 
   @Test
-  public void exceptionDescriptionRequiresACause() {
+  public void exceptionDescriptionShowsTheCauseWhenThereIsOne() {
     FileDataException withCause = new FileDataException("message", new RuntimeException("boom"), null);
     assertThat(withCause.getDescription(), equalTo("message [java.lang.RuntimeException: boom]"));
 
-    // A duplicate key failure carries no cause. The file data source builds its own description for
-    // that case rather than calling this method.
+    // A duplicate key failure or a YAML parse failure carries no cause.
     FileDataException withoutCause = new FileDataException("message", null, null);
-    try {
-      withoutCause.getDescription();
-      fail("expected exception");
-    } catch (NullPointerException e) {
-      // current behavior
-    }
+    assertThat(withoutCause.getDescription(), equalTo("message"));
   }
 }

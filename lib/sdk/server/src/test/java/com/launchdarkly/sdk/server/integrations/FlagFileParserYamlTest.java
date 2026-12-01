@@ -1,6 +1,7 @@
 package com.launchdarkly.sdk.server.integrations;
 
 import com.launchdarkly.sdk.LDValue;
+import com.launchdarkly.sdk.server.integrations.FileDataSourceParsing.FileDataException;
 import com.launchdarkly.sdk.server.integrations.FileDataSourceParsing.YamlFlagFileParser;
 
 import org.junit.Test;
@@ -16,12 +17,53 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.fail;
 
 @SuppressWarnings("javadoc")
 public class FlagFileParserYamlTest extends FlagFileParserTestBase {
   public FlagFileParserYamlTest() {
     super(new YamlFlagFileParser(), ".yml");
+  }
+
+  // The message of a parse failure is logged, and the file data source also reports it in its status.
+  // It names the problem and its position, and quotes no content of the file.
+
+  @Test
+  public void syntaxErrorIsDescribedByItsProblemAndPosition() throws Exception {
+    String doc = "flags:\n"
+        + "  flag:\n"
+        + "    targets:\n"
+        + "      - values: [alice@example.com, bob@example.com\n"
+        + "        variation: 0\n";
+    assertParseFails(doc, "unable to parse YAML: while parsing a flow sequence (line 4, column 17):"
+        + " expected ',' or ']', but got : (line 5, column 18)");
+  }
+
+  @Test
+  public void disallowedCharacterIsDescribedByItsCodePointAndPosition() throws Exception {
+    assertParseFails("flagValues:\n  flag: \"alice@example.com\u0001\"\n",
+        "unable to parse YAML: special characters are not allowed (code point 0x1 at position 38)");
+  }
+
+  @Test
+  public void errorWithoutAPositionIsDescribedByItsMessage() throws Exception {
+    StringBuilder doc = new StringBuilder("flagValues:\n  flag: ");
+    for (int i = 0; i < 60; i++) {
+      doc.append('[');
+    }
+    assertParseFails(doc.toString(), "unable to parse YAML: Nesting Depth exceeded max 50");
+  }
+
+  private void assertParseFails(String doc, String expectedMessage) throws Exception {
+    try {
+      new YamlFlagFileParser().parse(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8)));
+      fail("expected a parse failure");
+    } catch (FileDataException e) {
+      assertEquals(expectedMessage, e.getMessage());
+      assertNull(e.getCause());
+    }
   }
 
   @Test(timeout = 60000)
