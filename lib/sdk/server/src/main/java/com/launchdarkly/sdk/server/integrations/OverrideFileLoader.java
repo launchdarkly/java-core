@@ -450,7 +450,7 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
     try {
       if (document.flags != null) {
         for (Map.Entry<String, LDValue> e : document.flags.entrySet()) {
-          if (add(data, FEATURES, e.getKey(), FlagFactory.flagFromJson(e.getValue()))) {
+          if (add(data, FEATURES, e.getKey(), parseEntry(FEATURES, e.getKey(), e.getValue()))) {
             flagsAdded++;
           }
         }
@@ -464,20 +464,36 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
       }
       if (document.segments != null) {
         for (Map.Entry<String, LDValue> e : document.segments.entrySet()) {
-          if (add(data, SEGMENTS, e.getKey(), FlagFactory.segmentFromJson(e.getValue()))) {
+          if (add(data, SEGMENTS, e.getKey(), parseEntry(SEGMENTS, e.getKey(), e.getValue()))) {
             segmentsAdded++;
           }
         }
       }
     } catch (FileDataException e) {
       throw new FileDataException("file " + path + ": " + e.getMessage(), e.getCause());
-    } catch (RuntimeException e) {
-      // A document can be valid JSON or YAML and still hold a flag or segment that the data model
-      // cannot accept. For the override source that is a parse failure of the file, so the last good
-      // overrides stay in effect.
-      throw new FileDataException("file " + path + ": cannot parse flag or segment data", e);
     }
     return new int[] { flagsAdded, segmentsAdded };
+  }
+
+  // A document can be valid JSON or YAML and still hold a flag or segment that the data model cannot
+  // accept. For the override source that is a parse failure of the file, so the last good overrides
+  // stay in effect.
+  private static ItemDescriptor parseEntry(DataKind kind, String key, LDValue entry) throws FileDataException {
+    try {
+      return kind == FEATURES ? FlagFactory.flagFromJson(entry) : FlagFactory.segmentFromJson(entry);
+    } catch (RuntimeException e) {
+      String name = (kind == FEATURES ? "flag" : "segment") + " \"" + key + "\"";
+      for (Throwable c = e; c != null; c = c.getCause()) {
+        if (c instanceof NumberFormatException) {
+          // A number property holds another value. The message of the exception quotes that value,
+          // which can be a context key or other data, so the failure does not keep it.
+          throw new FileDataException("cannot parse " + name + ": a property that must be a number is not a number",
+              null);
+        }
+      }
+      // The messages of the other failures hold no values from the entry.
+      throw new FileDataException("cannot parse " + name, e);
+    }
   }
 
   /**

@@ -244,9 +244,32 @@ public class OverrideFileLoaderTest {
         loader(file).load(Duration.ZERO);
         fail("expected exception");
       } catch (FileDataException e) {
-        assertThat(e.getMessage(), containsString(file.toString()));
-        assertThat(e.getMessage(), containsString("cannot parse flag or segment data"));
+        assertThat(e.getMessage(), equalTo("file " + file + ": cannot parse flag \"f1\""));
         assertThat(e.getCause(), instanceOf(SerializationException.class));
+      }
+    }
+  }
+
+  @Test
+  public void numberPropertyThatHoldsAnotherValueFailsTheLoadWithoutQuotingTheValue() throws Exception {
+    // The data model's own message would quote the value, which can be a context key.
+    try (TempDir dir = TempDir.create()) {
+      Path flagFile = write(dir, "flag.json",
+          "{\"flags\":{\"f1\":{\"key\":\"f1\",\"offVariation\":\"alice@example.com\"}}}");
+      Path segmentFile = write(dir, "segment.yaml",
+          "segments:\n  s1:\n    key: s1\n    rules:\n      - weight: alice@example.com\n        clauses: []\n");
+      String[][] cases = {
+          { flagFile.toString(), "flag \"f1\"" },
+          { segmentFile.toString(), "segment \"s1\"" } };
+      for (String[] c : cases) {
+        try {
+          loader(Paths.get(c[0])).load(Duration.ZERO);
+          fail("expected exception for " + c[0]);
+        } catch (FileDataException e) {
+          assertThat(e.getMessage(), equalTo("file " + c[0] + ": cannot parse " + c[1]
+              + ": a property that must be a number is not a number"));
+          assertNull(e.getCause());
+        }
       }
     }
   }
