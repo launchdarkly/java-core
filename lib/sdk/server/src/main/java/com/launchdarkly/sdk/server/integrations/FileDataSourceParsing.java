@@ -127,8 +127,8 @@ abstract class FileDataSourceParsing {
 
     /**
      * Parses the content of a file with the parser that {@link #selectForPath(Path)} chooses. The
-     * text encoding is detected from a byte order mark, UTF-8, UTF-16 or UTF-32, and is UTF-8
-     * otherwise, for both formats; the YAML parser does that itself. The override source uses this.
+     * text encoding is detected from a byte order mark, UTF-8 or UTF-16, and is UTF-8 otherwise, for
+     * both formats; the YAML parser does that itself. The override source uses this.
      * The file data source keeps reading JSON in the platform's default encoding.
      *
      * @param path the file
