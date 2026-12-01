@@ -161,8 +161,8 @@ final class FileDataReloader implements Closeable {
   private final Object timerLock = new Object();
   private ScheduledFuture<?> debounceFuture = null;
   private ScheduledFuture<?> retryFuture = null;
-  // The delay of the latest request to arm a retry, in nanoseconds, or -1 before the first. Visible for
-  // tests through getLastRequestedRetryNanos.
+  // The delay of the latest retry that a load asked for while the reloader was open, in nanoseconds, or
+  // -1 before the first. Visible for tests through getLastRequestedRetryNanos.
   private volatile long lastRequestedRetryNanos = -1;
 
   private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -236,10 +236,7 @@ final class FileDataReloader implements Closeable {
    * for it, and this call waits for a reload that is already in progress.
    */
   void reloadNow() {
-    long retryAfterNanos = reload();
-    if (retryAfterNanos != NO_RETRY) {
-      armRetry(retryAfterNanos);
-    }
+    reload();
   }
 
   /**
@@ -285,8 +282,8 @@ final class FileDataReloader implements Closeable {
   }
 
   /**
-   * Returns the delay of the latest request to arm a retry, whether or not it armed one. Visible for
-   * tests.
+   * Returns the delay of the latest retry that a load asked for while the reloader was open. Each such
+   * request arms a retry. Visible for tests.
    *
    * @return the delay in nanoseconds, or -1 if no retry was requested
    */
@@ -304,16 +301,19 @@ final class FileDataReloader implements Closeable {
     return e.getDescription();
   }
 
-  private void armRetry(long delayNanos) {
-    lastRequestedRetryNanos = delayNanos;
+  // Called inside the reload lock after every load, so that the retry is the one that the latest load
+  // asks for. It replaces a retry that an earlier load armed, sooner or later. A load that asks for
+  // none cancels it, because that load read every file again.
+  private void setRetry(long delayNanos) {
     synchronized (timerLock) {
-      if (closed.get()) {
+      if (retryFuture != null) {
+        retryFuture.cancel(false);
+        retryFuture = null;
+      }
+      if (delayNanos == NO_RETRY || closed.get()) {
         return;
       }
-      // An already armed retry keeps its earlier deadline.
-      if (retryFuture != null && !retryFuture.isDone()) {
-        return;
-      }
+      lastRequestedRetryNanos = delayNanos;
       retryFuture = schedule(() -> runReload(true), delayNanos);
     }
   }
@@ -337,18 +337,7 @@ final class FileDataReloader implements Closeable {
       } else {
         logger.info("Reloading flag data after detecting a change");
       }
-      synchronized (timerLock) {
-        // This reload supersedes a pending retry. It either succeeds, or it fails and arms a fresh
-        // retry below.
-        if (retryFuture != null) {
-          retryFuture.cancel(false);
-          retryFuture = null;
-        }
-      }
-      long retryAfterNanos = reload();
-      if (retryAfterNanos != NO_RETRY) {
-        armRetry(retryAfterNanos);
-      }
+      reload();
     } catch (RuntimeException | Error e) {
       // The executor would otherwise swallow the exception and the worker would go quiet.
       logger.error("Unexpected error while reloading flag data: {}", LogValues.exceptionSummary(e));
@@ -356,61 +345,66 @@ final class FileDataReloader implements Closeable {
     }
   }
 
-  // Performs one full load of all configured files. It returns when to load again: NO_RETRY after a
-  // success, including a skipped no-op application, the retry delay after a failure, or the time that
-  // a load that holds back an empty file asks for. The whole set is re-read on every reload because
-  // entries are combined across files in order, so a change to one file can alter which file wins
-  // for a key.
-  private long reload() {
+  // Loads the files and sets the retry that the load asks for. Loads run one at a time.
+  private void reload() {
     synchronized (reloadLock) {
-      // A trigger already queued when close was called can still reach here.
-      if (closed.get()) {
-        return NO_RETRY;
-      }
-      readAgainPending = false;
+      setRetry(load());
+    }
+  }
 
-      LoadResult result;
-      try {
-        result = loader.load(retryDelayMillis > 0 ? Duration.ofMillis(retryDelayMillis) : Duration.ZERO);
-      } catch (EmptiedFileException e) {
-        return readAgainLater(e);
-      } catch (FileDataException e) {
-        return fail(e);
-      } catch (RuntimeException e) {
-        return fail(new FileDataException("unexpected error while loading flag data", e));
-      } catch (Error e) {
-        return failWithoutRetry(new FileDataException("unexpected error while loading flag data", e));
-      }
+  // Called inside the reload lock. Performs one full load of all configured files. It returns when to
+  // load again: NO_RETRY after a success, including a skipped no-op application, the retry delay after
+  // a failure, or the time that a load that holds back an empty file asks for. The whole set is re-read
+  // on every reload because entries are combined across files in order, so a change to one file can
+  // alter which file wins for a key.
+  private long load() {
+    // A trigger already queued when close was called can still reach here.
+    if (closed.get()) {
+      return NO_RETRY;
+    }
+    readAgainPending = false;
 
-      // Close may have happened while the files were being read. Deliver nothing in that case.
-      if (closed.get()) {
-        return NO_RETRY;
-      }
+    LoadResult result;
+    try {
+      result = loader.load(retryDelayMillis > 0 ? Duration.ofMillis(retryDelayMillis) : Duration.ZERO);
+    } catch (EmptiedFileException e) {
+      return readAgainLater(e);
+    } catch (FileDataException e) {
+      return fail(e);
+    } catch (RuntimeException e) {
+      return fail(new FileDataException("unexpected error while loading flag data", e));
+    } catch (Error e) {
+      return failWithoutRetry(new FileDataException("unexpected error while loading flag data", e));
+    }
 
-      // A success right after a failure must apply even when the content is unchanged since the
-      // last success. The consumer heard about the failure and may have moved to an interrupted
-      // state. Only apply tells it that things are good again.
-      boolean recovering = lastErrorMessage != null;
-      byte[] hash = result.getContentHash();
-      if (skipUnchanged && !recovering && hash != null && Arrays.equals(hash, lastGoodHash)) {
-        loader.accepted(result);
-        return NO_RETRY;
-      }
-      // Nothing is remembered until the consumer has accepted the result. A result that the
-      // consumer rejects must not become the baseline that skip-unchanged compares against, and
-      // must not count as a recovery.
-      try {
-        handler.apply(result);
-      } catch (RuntimeException e) {
-        return fail(new FileDataException("unable to apply flag data", e));
-      } catch (Error e) {
-        return failWithoutRetry(new FileDataException("unable to apply flag data", e));
-      }
-      lastErrorMessage = null;
-      lastGoodHash = hash;
+    // Close may have happened while the files were being read. Deliver nothing in that case.
+    if (closed.get()) {
+      return NO_RETRY;
+    }
+
+    // A success right after a failure must apply even when the content is unchanged since the
+    // last success. The consumer heard about the failure and may have moved to an interrupted
+    // state. Only apply tells it that things are good again.
+    boolean recovering = lastErrorMessage != null;
+    byte[] hash = result.getContentHash();
+    if (skipUnchanged && !recovering && hash != null && Arrays.equals(hash, lastGoodHash)) {
       loader.accepted(result);
       return NO_RETRY;
     }
+    // Nothing is remembered until the consumer has accepted the result. A result that the
+    // consumer rejects must not become the baseline that skip-unchanged compares against, and
+    // must not count as a recovery.
+    try {
+      handler.apply(result);
+    } catch (RuntimeException e) {
+      return fail(new FileDataException("unable to apply flag data", e));
+    } catch (Error e) {
+      return failWithoutRetry(new FileDataException("unable to apply flag data", e));
+    }
+    lastErrorMessage = null;
+    lastGoodHash = hash;
+    loader.accepted(result);
+    return NO_RETRY;
   }
 
   // Called inside the reload lock. The loader held back files that it found empty: a file whose
