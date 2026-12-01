@@ -318,12 +318,16 @@ final class DataSourceUpdatesImpl implements DataSourceUpdateSink, DataSourceUpd
           // with a timeout for logging the outage at a higher level, schedule that timeout.
           if (inOutage) {
             // We were already in one - just record this latest error for logging later.
-            recordError(newError);
-          } else { 
+            if (newError != null) {
+              recordError(newError);
+            }
+          } else {
             // We weren't already in one, so set the timeout and start recording errors.
             inOutage = true;
             errorCounts.clear();
-            recordError(newError);
+            if (newError != null) {
+              recordError(newError);
+            }
             timeoutFuture = sharedExecutor.schedule(this::onTimeout, loggingTimeout.toMillis(), TimeUnit.MILLISECONDS);
           }
         } else {

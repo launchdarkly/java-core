@@ -623,6 +623,53 @@ public class DataSourceUpdatesImplTest {
   }
   
   @Test
+  public void outageTrackerToleratesInterruptedStatusWithNoError() throws Exception {
+    BlockingQueue<String> outageErrors = new LinkedBlockingQueue<>();
+    Duration outageTimeout = Duration.ofMillis(100);
+
+    DataSourceUpdatesImpl updates = new DataSourceUpdatesImpl(
+        inMemoryDataStore(),
+        null,
+        flagChangeBroadcaster,
+        EventBroadcasterImpl.forDataSourceStatus(sharedExecutor, nullLogger),
+        sharedExecutor,
+        outageTimeout,
+        nullLogger
+    );
+    updates.onOutageErrorLog = outageErrors::add;
+
+    // a status update during an outage is not required to carry an error
+    updates.updateStatus(State.INTERRUPTED, ErrorInfo.fromHttpError(401));
+    updates.updateStatus(State.INTERRUPTED, null);
+
+    String errorsDesc = awaitValue(outageErrors, 250, TimeUnit.MILLISECONDS);
+    assertThat(errorsDesc, containsString("ERROR_RESPONSE(401) (1 time)"));
+  }
+
+  @Test
+  public void outageTrackerToleratesFirstInterruptedStatusWithNoError() throws Exception {
+    BlockingQueue<String> outageErrors = new LinkedBlockingQueue<>();
+    Duration outageTimeout = Duration.ofMillis(100);
+
+    DataSourceUpdatesImpl updates = new DataSourceUpdatesImpl(
+        inMemoryDataStore(),
+        null,
+        flagChangeBroadcaster,
+        EventBroadcasterImpl.forDataSourceStatus(sharedExecutor, nullLogger),
+        sharedExecutor,
+        outageTimeout,
+        nullLogger
+    );
+    updates.onOutageErrorLog = outageErrors::add;
+
+    // the outage must still be timed even when its first report carries no error
+    updates.updateStatus(State.VALID, null);
+    updates.updateStatus(State.INTERRUPTED, null);
+
+    awaitValue(outageErrors, 250, TimeUnit.MILLISECONDS);
+  }
+
+  @Test
   public void applyFullChangeSetSendsEventsForNewlyAddedFlags() throws Exception {
     DataSourceUpdatesImpl updates = makeInstance(inMemoryDataStore());
     updates.apply(makeFullChangeSet(flagBuilder("flag1").version(1).build()));
