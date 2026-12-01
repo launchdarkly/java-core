@@ -2,7 +2,6 @@ package com.launchdarkly.sdk.server.integrations;
 
 import com.launchdarkly.logging.LDLogger;
 import com.launchdarkly.logging.LogValues;
-import com.launchdarkly.sdk.server.integrations.FileDataSourceParsing.FileDataException;
 import com.launchdarkly.sdk.server.integrations.FileOverrides.ChangeDetection;
 import com.launchdarkly.sdk.server.integrations.OverrideFileLoader.FileSummary;
 import com.launchdarkly.sdk.server.integrations.OverrideFileLoader.LoadResult;
@@ -110,23 +109,14 @@ final class FileOverrideSourceImpl implements OverrideSource {
     executor = exec;
     FileDataReloader r = new FileDataReloader(
         loader,
-        new FileDataReloader.Handler() {
-          @Override
-          public void apply(LoadResult result) {
-            sink.setOverrides(result.getData());
-            logOverridesInEffect(result);
-          }
-
-          @Override
-          public void onError(FileDataException e) {
-            // The reloader has logged the failure. The last good overrides stay in effect.
-          }
+        result -> {
+          sink.setOverrides(result.getData());
+          logOverridesInEffect(result);
         },
         exec,
         logger,
         FileDataReloader.DEFAULT_DEBOUNCE_DELAY,
-        retryDelay,
-        true
+        retryDelay
     );
     reloader = r;
     try {
@@ -178,7 +168,8 @@ final class FileOverrideSourceImpl implements OverrideSource {
   }
 
   // Reports the overrides now in effect and the file each came from. The reloader applies a
-  // snapshot only when the content changed, so this logs each change once.
+  // snapshot when the content changed or a failure came before it, so this logs each change once,
+  // and the overrides in effect again after a failure.
   private void logOverridesInEffect(LoadResult result) {
     List<String> details = new ArrayList<>(result.getFiles().size());
     for (FileSummary file : result.getFiles()) {
