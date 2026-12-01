@@ -95,9 +95,9 @@ public abstract class FileOverrides {
    * {@code "segments"} members. A file whose name ends in {@code .yaml} or {@code .yml}, in any case,
    * is YAML, and any other file is JSON; the YAML parser does not accept every JSON document, so give
    * a JSON file a name that does not end in {@code .yaml} or {@code .yml}. A file is read as UTF-8,
-   * or in the encoding that a byte order mark names. A {@code "flagValues"} entry is expanded into a
-   * full flag definition that is on and serves the given value as its single variation by fallthrough
-   * for every context. Such a flag is not available to client-side SDKs, so
+   * or as UTF-16 when it starts with a UTF-16 byte order mark. A {@code "flagValues"} entry is
+   * expanded into a full flag definition that is on and serves the given value as its single
+   * variation by fallthrough for every context. Such a flag is not available to client-side SDKs, so
    * {@link com.launchdarkly.sdk.server.LDClient#allFlagsState} with
    * {@link com.launchdarkly.sdk.server.FlagsStateOption#CLIENT_SIDE_ONLY} leaves it out, even when
    * the flag it overrides is available to them. To override such a flag, define it in
