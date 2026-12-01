@@ -2,6 +2,44 @@
 
 All notable changes to the LaunchDarkly Java SDK will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [7.19.2](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.1...launchdarkly-java-server-sdk-7.19.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* Tolerate status updates with no error in the data source outage tracker ([#293](https://github.com/launchdarkly/java-core/issues/293)) ([240fd36](https://github.com/launchdarkly/java-core/commit/240fd362ff15b0d9150af79a934a55853af7d516))
+
+## [7.19.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.0...launchdarkly-java-server-sdk-7.19.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* Drop trackMetric events with a NaN or infinite metric value ([#287](https://github.com/launchdarkly/java-core/issues/287)) ([319a441](https://github.com/launchdarkly/java-core/commit/319a4414d45993a6541388051c41645714b15890))
+
+## [7.19.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.2...launchdarkly-java-server-sdk-7.19.0) (2026-11-20)
+
+
+### Features
+
+* adopt the event-delivery cooldown from java-sdk-internal ([#257](https://github.com/launchdarkly/java-core/issues/257)) ([e21c23b](https://github.com/launchdarkly/java-core/commit/e21c23b902c8696c592821d937bc0d62825cc604))
+
+## [7.18.2](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.1...launchdarkly-java-server-sdk-7.18.2) (2026-11-20)
+
+
+### Bug Fixes
+
+* Clear empty FDv2 selectors in shared protocol handling ([#261](https://github.com/launchdarkly/java-core/issues/261)) ([576b081](https://github.com/launchdarkly/java-core/commit/576b0814c84190b94252cb1b2c82d3a09ce5b8b3))
+* Prevent flags in a persistent store from becoming available to mobile keys ([#275](https://github.com/launchdarkly/java-core/issues/275)) ([32c8676](https://github.com/launchdarkly/java-core/commit/32c86765334397c41b5e37b09c2d3aa82b13dd0f))
+* Treat a null optional property in flag data as omitted ([#268](https://github.com/launchdarkly/java-core/issues/268)) ([3af465d](https://github.com/launchdarkly/java-core/commit/3af465d9ae85b969c927ce8654b96b897400c13e))
+* Update launchdarkly-java-sdk-internal to 1.13.0 ([#272](https://github.com/launchdarkly/java-core/issues/272)) ([9cc5885](https://github.com/launchdarkly/java-core/commit/9cc5885999920d79f16b648ae0ebfb062f56eab7))
+
+## [7.18.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.0...launchdarkly-java-server-sdk-7.18.1) (2026-11-16)
+
+
+### Bug Fixes
+
+* Bump embedded commons-codec to 1.23.0 ([#263](https://github.com/launchdarkly/java-core/issues/263)) ([be5f5c5](https://github.com/launchdarkly/java-core/commit/be5f5c56b8721e093dc4e3fc6ab6c59cc3cb120b))
+
 ## [7.18.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.17.5...launchdarkly-java-server-sdk-7.18.0) (2026-11-12)
 
 

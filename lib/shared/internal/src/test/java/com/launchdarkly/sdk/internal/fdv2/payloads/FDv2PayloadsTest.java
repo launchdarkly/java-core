@@ -28,6 +28,33 @@ import static org.junit.Assert.assertTrue;
 public class FDv2PayloadsTest extends BaseInternalTest {
 
   @Test
+  public void goodbye_ParsesProtocolFallbackTTL() throws Exception {
+    String[] values = {"60", "1.25", "0", "-1", "3601", "\"invalid\"", "true", "{}", "[]", "null"};
+    Long[] expected = {60000L, 1250L, 0L, -1000L, 3601000L, 0L, 0L, 0L, 0L, null};
+    for (int i = 0; i < values.length; i++) {
+      String json = "{\"reason\":\"fallback\",\"protocolFallbackTTL\":" + values[i] + "}";
+      Goodbye goodbye = Goodbye.parse(new JsonReader(new StringReader(json)));
+      assertEquals(values[i], expected[i], goodbye.getProtocolFallbackTTLMillis());
+      assertEquals("fallback", goodbye.getReason());
+      Goodbye reserialized = Goodbye.parse(new JsonReader(new StringReader(gsonInstance().toJson(goodbye))));
+      assertEquals(expected[i], reserialized.getProtocolFallbackTTLMillis());
+    }
+  }
+
+  @Test
+  public void goodbye_WithoutProtocolFallbackTTL() throws Exception {
+    assertNull(Goodbye.parse(new JsonReader(new StringReader("{}"))).getProtocolFallbackTTLMillis());
+    assertNull(new Goodbye("reason").getProtocolFallbackTTLMillis());
+    assertEquals(Long.valueOf(5000), new Goodbye("reason", 5000L).getProtocolFallbackTTLMillis());
+  }
+
+  @Test
+  public void goodbye_SerializesProtocolFallbackTTLInSeconds() {
+    JsonElement json = gsonInstance().toJsonTree(new Goodbye("reason", 1250L));
+    assertEquals(1.25, json.getAsJsonObject().get("protocolFallbackTTL").getAsDouble(), 0.0);
+  }
+
+  @Test
   public void serverIntent_CanDeserializeAndReserialize() throws Exception {
     String json = "{\n" +
         "  \"payloads\": [\n" +
@@ -569,12 +596,35 @@ public class FDv2PayloadsTest extends BaseInternalTest {
     PayloadTransferred.parse(new JsonReader(new StringReader(json)));
   }
 
-  @Test(expected = SerializationException.class)
-  public void payloadTransferred_ThrowsWhenVersionFieldMissing() throws Exception {
+  @Test
+  public void payloadTransferred_TreatsMissingVersionAsZero() throws Exception {
+    // version is optional and deprecated (FDV2PL 3.4)
     String json = "{\n" +
         "  \"state\": \"(p:ABC123:42)\"\n" +
         "}";
-    PayloadTransferred.parse(new JsonReader(new StringReader(json)));
+    PayloadTransferred payloadTransferred = PayloadTransferred.parse(new JsonReader(new StringReader(json)));
+    assertEquals("(p:ABC123:42)", payloadTransferred.getState());
+    assertEquals(0, payloadTransferred.getVersion());
+  }
+
+  @Test
+  public void payloadTransferred_TreatsNonIntegerVersionAsZero() throws Exception {
+    String[] versions = {"null", "\"42\"", "1.5", "1e20", "{}", "[1]", "true"};
+    for (String version : versions) {
+      String json = "{\"state\": \"s\", \"version\": " + version + ", \"after\": 1}";
+      PayloadTransferred payloadTransferred = PayloadTransferred.parse(new JsonReader(new StringReader(json)));
+      assertEquals(version, "s", payloadTransferred.getState());
+      assertEquals(version, 0, payloadTransferred.getVersion());
+    }
+  }
+
+  @Test
+  public void payloadTransferred_KeepsAnIntegerVersion() throws Exception {
+    for (String version : new String[] {"0", "42", "-1", "2147483647", "7.0"}) {
+      String json = "{\"version\": " + version + ", \"state\": \"s\"}";
+      PayloadTransferred payloadTransferred = PayloadTransferred.parse(new JsonReader(new StringReader(json)));
+      assertEquals(version, (int) Double.parseDouble(version), payloadTransferred.getVersion());
+    }
   }
 
   @Test(expected = SerializationException.class)
@@ -874,4 +924,3 @@ public class FDv2PayloadsTest extends BaseInternalTest {
     assertEquals(100, transferred.getVersion());
   }
 }
-
