@@ -48,13 +48,13 @@ import static java.nio.file.StandardWatchEventKinds.OVERFLOW;
  * leads to another file, or its file's modification time or size changed. A busy sibling file costs
  * no reload. The directory of each configured file's final target is watched as well, so that a
  * change to a file that a configured link names in another directory is reported. That directory is
- * found again after every event, and one that is deleted, as the previous version of a ConfigMap is,
- * is dropped rather than registered again. A configured link whose target does not exist is observed
- * again only after an event in a watched directory. A target that appears later, such as a file on a
- * volume that is mounted after watching starts, is therefore not followed until such an event. A
- * configured directory that is itself a symbolic link and is pointed elsewhere, or a link further
- * along the path that is pointed elsewhere while its old target stays, is not followed either;
- * polling covers those deployments.
+ * found again after every event. A directory that no configured link leads into any more, such as the
+ * previous version of a ConfigMap or a directory that a link was pointed away from, is no longer
+ * watched. A configured link whose target does not exist is observed again only after an event in a
+ * watched directory. A target that appears later, such as a file on a volume that is mounted after
+ * watching starts, is therefore not followed until such an event. A configured directory that is
+ * itself a symbolic link and is pointed elsewhere, or a link further along the path that is pointed
+ * elsewhere while its old target stays, is not followed either; polling covers those deployments.
  * <p>
  * The callback is invoked for every relevant notification, including the burst of notifications
  * that a single edit can produce, and once more right after the watcher starts so that a change
@@ -72,11 +72,11 @@ final class FileDataWatcher implements Closeable, Runnable {
   static final Duration DEFAULT_DIRECTORY_RETRY_DELAY = Duration.ofSeconds(1);
 
   /**
-   * Registers a directory with a watch service. Visible for tests, which make registration fail or
-   * register with a watch service of their own.
+   * Registers a directory with a watch service and returns its key. Visible for tests, which make
+   * registration fail or register with a watch service of their own.
    */
   interface Registrar {
-    void register(Path directory, WatchService watchService) throws IOException;
+    WatchKey register(Path directory, WatchService watchService) throws IOException;
   }
 
   private static final Registrar DEFAULT_REGISTRAR =
@@ -102,10 +102,11 @@ final class FileDataWatcher implements Closeable, Runnable {
   // What the watcher last observed of each configured file, through any symbolic link: the file
   // that it finally leads to, and that file's state. The final targets that are not the configured
   // files themselves, and the directories holding them that are watched in addition to the
-  // configured directories. All are written during creation and then only by the worker thread.
+  // configured directories, with their keys. All are written during creation and then only by the
+  // worker thread.
   private final Map<Path, Observation> observations = new HashMap<>();
   private final Set<Path> targetPaths = new HashSet<>();
-  private final Set<Path> targetDirectories = new HashSet<>();
+  private final Map<Path, WatchKey> targetDirectories = new HashMap<>();
 
   /**
    * Creates a watcher for the given files. Nothing is watched until {@link #start(Runnable)}.
@@ -280,7 +281,7 @@ final class FileDataWatcher implements Closeable, Runnable {
         logger.warn("Directory {} no longer exists. It is watched again once it appears.", directory);
         rememberAsMissing(directory);
       } else {
-        targetDirectories.remove(directory);
+        targetDirectories.remove(directory, key);
       }
       otherEntryChanged = true;
     }
@@ -292,13 +293,14 @@ final class FileDataWatcher implements Closeable, Runnable {
     }
   }
 
-  // Observes every configured file through any symbolic link, and watches the directory of each final
-  // target that is not watched yet. Returns true if a configured file now leads to another file, or
-  // its file's state changed, since the last observation. Called during creation and then only by
-  // the worker thread.
+  // Observes every configured file through any symbolic link, watches the directory of each final
+  // target that is not watched yet, and stops watching each directory that no target is in any
+  // more. Returns true if a configured file now leads to another file, or its file's state changed,
+  // since the last observation. Called during creation and then only by the worker thread.
   private boolean observeConfiguredFiles() {
     boolean changed = false;
     Set<Path> targets = new HashSet<>();
+    Set<Path> directories = new HashSet<>();
     for (Path path : watchedFilePaths) {
       Observation observation = Observation.of(path);
       if (!observation.equals(observations.put(path, observation))) {
@@ -309,12 +311,15 @@ final class FileDataWatcher implements Closeable, Runnable {
       }
       targets.add(observation.target);
       Path directory = observation.target.getParent();
-      if (directory == null || configuredDirectories.contains(directory) || targetDirectories.contains(directory)) {
+      if (directory == null || configuredDirectories.contains(directory)) {
+        continue;
+      }
+      directories.add(directory);
+      if (targetDirectories.containsKey(directory)) {
         continue;
       }
       try {
-        registrar.register(directory, watchService);
-        targetDirectories.add(directory);
+        targetDirectories.put(directory, registrar.register(directory, watchService));
       } catch (IOException | RuntimeException e) {
         // The directory cannot be watched, for example because access to it is denied. The link is
         // still followed through the events in its own directory, and polling covers the rest.
@@ -324,6 +329,18 @@ final class FileDataWatcher implements Closeable, Runnable {
     }
     targetPaths.clear();
     targetPaths.addAll(targets);
+    // The watch service has one key for each directory. A directory that is also registered under
+    // another path, such as a configured directory that is reached through a symbolic link, gets the
+    // key of that registration. Such a key is not cancelled here.
+    targetDirectories.entrySet().removeIf(entry -> {
+      if (directories.contains(entry.getKey())) {
+        return false;
+      }
+      if (entry.getValue().watchable().equals(entry.getKey())) {
+        entry.getValue().cancel();
+      }
+      return true;
+    });
     return changed;
   }
 

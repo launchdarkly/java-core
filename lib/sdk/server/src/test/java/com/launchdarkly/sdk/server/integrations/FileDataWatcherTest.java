@@ -61,8 +61,8 @@ public class FileDataWatcherTest {
     }
   }
 
-  private static void register(Path directory, WatchService watchService) throws IOException {
-    directory.register(watchService, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE);
+  private static WatchKey register(Path directory, WatchService watchService) throws IOException {
+    return directory.register(watchService, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE);
   }
 
   // Creates a symbolic link, or skips the test where the platform or the account cannot create one,
@@ -286,6 +286,74 @@ public class FileDataWatcherTest {
   }
 
   @Test
+  public void directoryThatALinkWasPointedAwayFromIsNoLongerWatched() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path configured = Files.createDirectory(dir.getPath().resolve("configured"));
+      Path first = Files.createDirectory(dir.getPath().resolve("first"));
+      Path second = Files.createDirectory(dir.getPath().resolve("second"));
+      Files.write(first.resolve("a.json"), "{}".getBytes());
+      Files.write(second.resolve("a.json"), "{}".getBytes());
+      Path file = configured.resolve("a.json");
+      link(file, first.resolve("a.json"));
+      Map<Path, WatchKey> keys = new ConcurrentHashMap<>();
+      FileDataWatcher.Registrar registrar = (directory, watchService) -> {
+        WatchKey key = register(directory, watchService);
+        keys.put(directory, key);
+        return key;
+      };
+      AtomicInteger changes = new AtomicInteger();
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY,
+          FileSystems.getDefault().newWatchService(), registrar, testLogger)) {
+        watcher.start(changes::incrementAndGet);
+        awaitAtLeast(changes, 1);
+        Thread.sleep(QUIET_MILLIS);
+        WatchKey firstKey = keys.get(first.toRealPath());
+        assertTrue(firstKey.isValid());
+
+        swapLink(file, second.resolve("a.json"));
+        awaitAtLeast(changes, 2);
+
+        // The first directory holds no target now, so its watch is cancelled. The second one is watched.
+        assertFalse(firstKey.isValid());
+        assertTrue(keys.get(second.toRealPath()).isValid());
+      }
+    }
+  }
+
+  @Test
+  public void configuredDirectoryThatALinkLeadsIntoThroughAnotherPathStaysWatched() throws Exception {
+    try (TempDir dir = TempDir.create()) {
+      Path real = Files.createDirectory(dir.getPath().resolve("real"));
+      Path other = Files.createDirectory(dir.getPath().resolve("other"));
+      Files.write(real.resolve("b.json"), "{}".getBytes());
+      Files.write(other.resolve("c.json"), "{}".getBytes());
+      Files.write(other.resolve("d.json"), "{}".getBytes());
+      Path configured = dir.getPath().resolve("configured");
+      link(configured, real);
+      // The configured directory is reached through a link, and the configured file leads to a file
+      // next to it. The watch service returns the configured directory's key for the target's directory.
+      Path file = configured.resolve("a.json");
+      link(file, real.resolve("b.json"));
+      AtomicInteger changes = new AtomicInteger();
+      try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), Thread.NORM_PRIORITY,
+          testLogger)) {
+        watcher.start(changes::incrementAndGet);
+        awaitAtLeast(changes, 1);
+        Thread.sleep(QUIET_MILLIS);
+
+        // Pointing the link away from that directory must not cancel the watch on the configured directory.
+        swapLink(file, other.resolve("c.json"));
+        awaitAtLeast(changes, 2);
+        Thread.sleep(QUIET_MILLIS);
+        int afterSwap = changes.get();
+
+        swapLink(file, other.resolve("d.json"));
+        awaitAtLeast(changes, afterSwap + 1);
+      }
+    }
+  }
+
+  @Test
   public void relativePathIsWatchedByItsAbsoluteLocation() throws Exception {
     // The watcher must compare the directory-relative event name against the same absolute form
     // it registered, whatever form the caller used.
@@ -407,7 +475,9 @@ public class FileDataWatcherTest {
         if (!Files.isDirectory(directory)) {
           throw new NoSuchFileException(directory.toString());
         }
-        keys.put(directory, new ScriptedKey(directory));
+        ScriptedKey key = new ScriptedKey(directory);
+        keys.put(directory, key);
+        return key;
       };
     }
 
@@ -538,7 +608,7 @@ public class FileDataWatcherTest {
           }
           throw (RuntimeException) t;
         }
-        register(directory, watchService);
+        return register(directory, watchService);
       };
       AtomicInteger changes = new AtomicInteger();
       try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY,
@@ -574,7 +644,7 @@ public class FileDataWatcherTest {
         if (directory.equals(deniedDirectory)) {
           throw new SecurityException("access denied");
         }
-        register(directory, watchService);
+        return register(directory, watchService);
       };
       AtomicInteger changes = new AtomicInteger();
       try (FileDataWatcher watcher = FileDataWatcher.create(Collections.singletonList(file), DIRECTORY_RETRY,
