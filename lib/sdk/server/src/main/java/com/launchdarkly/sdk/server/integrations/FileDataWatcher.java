@@ -49,9 +49,12 @@ import static java.nio.file.StandardWatchEventKinds.OVERFLOW;
  * no reload. The directory of each configured file's final target is watched as well, so that a
  * change to a file that a configured link names in another directory is reported. That directory is
  * found again after every event, and one that is deleted, as the previous version of a ConfigMap is,
- * is dropped rather than registered again. A configured directory that is itself a symbolic link
- * and is pointed elsewhere, or a link further along the path that is pointed elsewhere while its old
- * target stays, is not followed; polling covers those deployments.
+ * is dropped rather than registered again. A configured link whose target does not exist is observed
+ * again only after an event in a watched directory. A target that appears later, such as a file on a
+ * volume that is mounted after watching starts, is therefore not followed until such an event. A
+ * configured directory that is itself a symbolic link and is pointed elsewhere, or a link further
+ * along the path that is pointed elsewhere while its old target stays, is not followed either;
+ * polling covers those deployments.
  * <p>
  * The callback is invoked for every relevant notification, including the burst of notifications
  * that a single edit can produce, and once more right after the watcher starts so that a change
