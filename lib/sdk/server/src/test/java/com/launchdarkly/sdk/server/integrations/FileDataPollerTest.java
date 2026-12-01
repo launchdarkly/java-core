@@ -243,6 +243,29 @@ public class FileDataPollerTest {
   }
 
   @Test
+  public void examinationsContinueAfterTheCallbackThrowsAnError() throws Exception {
+    LogCapture logCapture = Logs.capture();
+    LDLogger logger = LDLogger.withAdapter(logCapture, "");
+    try (TempDir dir = TempDir.create()) {
+      Path file = createFile(dir, "a.json", "{}", 1000_000);
+      AtomicInteger changes = new AtomicInteger();
+      Runnable onChange = () -> {
+        if (changes.incrementAndGet() == 1) {
+          throw new Error("simulated");
+        }
+      };
+      try (FileDataPoller poller = new FileDataPoller(Collections.singletonList(file), INTERVAL, onChange, logger, executor)) {
+        rewrite(file, "{}", 2000_000);
+        awaitCount(changes, 1);
+
+        rewrite(file, "{}", 3000_000);
+        awaitCount(changes, 2);
+        assertTrue(logCapture.getMessages().stream().anyMatch(m -> m.getLevel() == LDLogLevel.ERROR));
+      }
+    }
+  }
+
+  @Test
   public void unreadableAttributesCountAsAbsent() throws Exception {
     try (TempDir dir = TempDir.create()) {
       Path missing = dir.getPath().resolve("nope").resolve("missing.json");

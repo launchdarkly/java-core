@@ -54,6 +54,9 @@ import static java.nio.file.StandardWatchEventKinds.OVERFLOW;
  * that a single edit can produce, and once more right after the watcher starts so that a change
  * made between an initial load and the start of watching is not missed. Feed it into a
  * {@link FileDataReloader}, which coalesces the burst and skips no-op reloads.
+ * <p>
+ * An unexpected exception while the worker thread handles a change is logged, and the thread keeps
+ * watching.
  */
 final class FileDataWatcher implements Closeable, Runnable {
   /**
@@ -62,7 +65,18 @@ final class FileDataWatcher implements Closeable, Runnable {
    */
   static final Duration DEFAULT_DIRECTORY_RETRY_DELAY = Duration.ofSeconds(1);
 
+  /**
+   * Registers a directory with a watch service. Visible for tests, which make registration fail.
+   */
+  interface Registrar {
+    void register(Path directory, WatchService watchService) throws IOException;
+  }
+
+  private static final Registrar DEFAULT_REGISTRAR =
+      (directory, watchService) -> directory.register(watchService, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE);
+
   private final WatchService watchService;
+  private final Registrar registrar;
   private final Set<Path> watchedFilePaths;
   private final Set<Path> configuredDirectories;
   private final long directoryRetryDelayNanos;
@@ -96,7 +110,7 @@ final class FileDataWatcher implements Closeable, Runnable {
    * @throws IOException if the watch service cannot be created
    */
   static FileDataWatcher create(Iterable<Path> filePaths, int threadPriority, LDLogger logger) throws IOException {
-    return create(filePaths, DEFAULT_DIRECTORY_RETRY_DELAY, threadPriority, logger);
+    return create(filePaths, DEFAULT_DIRECTORY_RETRY_DELAY, threadPriority, DEFAULT_REGISTRAR, logger);
   }
 
   /**
@@ -111,11 +125,26 @@ final class FileDataWatcher implements Closeable, Runnable {
    */
   static FileDataWatcher create(Iterable<Path> filePaths, Duration directoryRetryDelay, LDLogger logger)
       throws IOException {
-    return create(filePaths, directoryRetryDelay, Thread.NORM_PRIORITY, logger);
+    return create(filePaths, directoryRetryDelay, Thread.NORM_PRIORITY, DEFAULT_REGISTRAR, logger);
+  }
+
+  /**
+   * Creates a watcher that registers directories through the given registrar. Visible for tests.
+   *
+   * @param filePaths the files to watch, absolute or relative to the working directory
+   * @param directoryRetryDelay the time between registration attempts for a missing directory
+   * @param registrar registers each directory
+   * @param logger the logger
+   * @return the watcher
+   * @throws IOException if the watch service cannot be created
+   */
+  static FileDataWatcher create(Iterable<Path> filePaths, Duration directoryRetryDelay, Registrar registrar,
+      LDLogger logger) throws IOException {
+    return create(filePaths, directoryRetryDelay, Thread.NORM_PRIORITY, registrar, logger);
   }
 
   private static FileDataWatcher create(Iterable<Path> filePaths, Duration directoryRetryDelay, int threadPriority,
-      LDLogger logger) throws IOException {
+      Registrar registrar, LDLogger logger) throws IOException {
     Set<Path> directoryPaths = new HashSet<>();
     Set<Path> absoluteFilePaths = new HashSet<>();
     for (Path p : filePaths) {
@@ -124,8 +153,8 @@ final class FileDataWatcher implements Closeable, Runnable {
       directoryPaths.add(absolutePath.getParent());
     }
     WatchService ws = FileSystems.getDefault().newWatchService();
-    FileDataWatcher watcher = new FileDataWatcher(ws, absoluteFilePaths, directoryPaths, directoryRetryDelay,
-        threadPriority, logger);
+    FileDataWatcher watcher = new FileDataWatcher(ws, registrar, absoluteFilePaths, directoryPaths,
+        directoryRetryDelay, threadPriority, logger);
     try {
       for (Path d : directoryPaths) {
         watcher.registerOrRememberAsMissing(d);
@@ -140,6 +169,7 @@ final class FileDataWatcher implements Closeable, Runnable {
 
   private FileDataWatcher(
       WatchService watchService,
+      Registrar registrar,
       Set<Path> watchedFilePaths,
       Set<Path> configuredDirectories,
       Duration directoryRetryDelay,
@@ -147,6 +177,7 @@ final class FileDataWatcher implements Closeable, Runnable {
       LDLogger logger
   ) {
     this.watchService = watchService;
+    this.registrar = registrar;
     this.watchedFilePaths = watchedFilePaths;
     this.configuredDirectories = configuredDirectories;
     this.directoryRetryDelayNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(directoryRetryDelay.toMillis(), 1));
@@ -185,11 +216,20 @@ final class FileDataWatcher implements Closeable, Runnable {
       } catch (ClosedWatchServiceException e) {
         return;
       }
-      if (key != null) {
-        processKey(key);
-      }
-      if (!missingDirectories.isEmpty() && System.nanoTime() - nextRetryAtNanos >= 0) {
-        retryMissingDirectories();
+      try {
+        if (key != null) {
+          processKey(key);
+        }
+        if (!missingDirectories.isEmpty() && System.nanoTime() - nextRetryAtNanos >= 0) {
+          retryMissingDirectories();
+        }
+      } catch (RuntimeException | Error e) {
+        // This thread is the only one that watches the files, so it keeps running. The failure can
+        // repeat, but each one waits for the next change or the next registration attempt.
+        if (!stopped.get()) {
+          logger.error("Unexpected error while watching files for changes: {}", LogValues.exceptionSummary(e));
+          logger.debug(LogValues.exceptionTrace(e));
+        }
       }
     }
   }
@@ -259,11 +299,12 @@ final class FileDataWatcher implements Closeable, Runnable {
         continue;
       }
       try {
-        directory.register(watchService, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE);
+        registrar.register(directory, watchService);
         targetDirectories.add(directory);
-      } catch (IOException | ClosedWatchServiceException e) {
-        // The link is still followed through the events in its own directory, and polling covers
-        // the rest. Another observation tries again.
+      } catch (IOException | RuntimeException e) {
+        // The directory cannot be watched, for example because access to it is denied. The link is
+        // still followed through the events in its own directory, and polling covers the rest.
+        // Another observation tries again.
         logger.debug("Unable to watch directory {} of a link target: {}", directory, LogValues.exceptionSummary(e));
       }
     }
@@ -276,7 +317,7 @@ final class FileDataWatcher implements Closeable, Runnable {
   // remembered as missing, so that the worker thread tries again on the retry schedule.
   private void registerOrRememberAsMissing(Path directory) {
     try {
-      directory.register(watchService, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE);
+      registrar.register(directory, watchService);
     } catch (NoSuchFileException e) {
       logger.warn("Directory {} does not exist. It is watched once it appears.", directory);
       rememberAsMissing(directory);
@@ -297,21 +338,22 @@ final class FileDataWatcher implements Closeable, Runnable {
   // Tries to register every missing directory. A directory that is registered leaves the missing
   // set, and one change is signalled so that files written to it while it was not watched are
   // picked up. A directory that still cannot be registered stays in the set without a new log
-  // entry, because its absence was logged when it was first found missing.
+  // entry, because its absence was logged when it was first found missing. The next attempt is
+  // scheduled first, so that an attempt that fails unexpectedly is not repeated at once.
   private void retryMissingDirectories() {
+    nextRetryAtNanos = System.nanoTime() + directoryRetryDelayNanos;
     boolean registered = false;
     for (Iterator<Path> it = missingDirectories.iterator(); it.hasNext();) {
       Path directory = it.next();
       try {
-        directory.register(watchService, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE);
-      } catch (IOException | ClosedWatchServiceException e) {
+        registrar.register(directory, watchService);
+      } catch (IOException | RuntimeException e) {
         continue;
       }
       logger.info("Directory {} exists. Watching it for changes.", directory);
       it.remove();
       registered = true;
     }
-    nextRetryAtNanos = System.nanoTime() + directoryRetryDelayNanos;
     if (registered && !stopped.get()) {
       observeConfiguredFiles();
       signal();
