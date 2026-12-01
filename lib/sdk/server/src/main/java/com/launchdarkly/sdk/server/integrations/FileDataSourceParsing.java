@@ -176,6 +176,10 @@ abstract class FileDataSourceParsing {
     // path holds the member name that was read last. In a malformed document that can be a value from
     // the file, so the message keeps only the problem and the position.
     private static final Pattern GSON_LOCATION = Pattern.compile("^(.*?) at line (\\d+) column (\\d+) path ");
+
+    // For a malformed Unicode escape, the problem text also holds the four characters of the escape.
+    // These characters come from the file, so the message keeps only this start of the problem text.
+    private static final String MALFORMED_ESCAPE = "Malformed Unicode escape";
   
     @Override
     public FlagFileRep parse(InputStream input) throws FileDataException, IOException {
@@ -225,7 +229,8 @@ abstract class FileDataSourceParsing {
       if (!m.find()) {
         return "cannot parse JSON";
       }
-      return "cannot parse JSON: " + m.group(1) + " (line " + m.group(2) + ", column " + m.group(3) + ")";
+      String text = m.group(1).startsWith(MALFORMED_ESCAPE) ? MALFORMED_ESCAPE : m.group(1);
+      return "cannot parse JSON: " + text + " (line " + m.group(2) + ", column " + m.group(3) + ")";
     }
 
     public FlagFileRep parseJson(JsonElement tree) throws FileDataException, IOException {
