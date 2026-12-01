@@ -26,6 +26,8 @@ import java.io.Reader;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static com.launchdarkly.sdk.server.DataModel.FEATURES;
 import static com.launchdarkly.sdk.server.DataModel.SEGMENTS;
@@ -169,6 +171,11 @@ abstract class FileDataSourceParsing {
 
   static final class JsonFlagFileParser extends FlagFileParser {
     private static final Gson gson = new Gson();
+
+    // Gson ends the message of a syntax error with the position and the JSON path of the error. The
+    // path holds the member name that was read last. In a malformed document that can be a value from
+    // the file, so the message keeps only the problem and the position.
+    private static final Pattern GSON_LOCATION = Pattern.compile("^(.*?) at line (\\d+) column (\\d+) path ");
   
     @Override
     public FlagFileRep parse(InputStream input) throws FileDataException, IOException {
@@ -188,7 +195,7 @@ abstract class FileDataSourceParsing {
       try {
         tree = gson.fromJson(reader, JsonElement.class);
       } catch (JsonSyntaxException e) {
-        throw new FileDataException("cannot parse JSON", e);
+        throw new FileDataException(describe(e), null);
       } catch (JsonIOException e) {
         // For example, bytes that are not valid in the detected encoding.
         throw new FileDataException("cannot read JSON", e);
@@ -210,6 +217,17 @@ abstract class FileDataSourceParsing {
       return parseJson(tree);
     }
     
+    // Describes a syntax error by Gson's problem text and position, without the path. A message in
+    // another form gives no detail.
+    static String describe(JsonSyntaxException e) {
+      Throwable problem = e.getCause() == null ? e : e.getCause();
+      Matcher m = GSON_LOCATION.matcher(String.valueOf(problem.getMessage()));
+      if (!m.find()) {
+        return "cannot parse JSON";
+      }
+      return "cannot parse JSON: " + m.group(1) + " (line " + m.group(2) + ", column " + m.group(3) + ")";
+    }
+
     public FlagFileRep parseJson(JsonElement tree) throws FileDataException, IOException {
       try {
         return gson.fromJson(tree, FlagFileRep.class);
