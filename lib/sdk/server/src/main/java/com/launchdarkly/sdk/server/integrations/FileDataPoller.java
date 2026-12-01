@@ -59,7 +59,7 @@ final class FileDataPoller implements Closeable {
     this.onChange = onChange;
     this.logger = logger;
     this.last = observeAll(this.paths);
-    long millis = Math.max(interval.toMillis(), 1);
+    long millis = interval.toMillis();
     this.task = executor.scheduleWithFixedDelay(this::examine, millis, millis, TimeUnit.MILLISECONDS);
   }
 

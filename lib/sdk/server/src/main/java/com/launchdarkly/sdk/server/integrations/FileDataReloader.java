@@ -28,13 +28,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * The reload work itself is delegated to a {@link Loader}. The loader reads every configured file
  * and returns the merged result, or throws {@link FileDataException} when a file cannot be read or
  * parsed or when the files cannot be merged. Any other exception from the loader is a failed load
- * too. An {@link Error}, such as {@link OutOfMemoryError}, is reported and logged like any failure,
- * but arms no automatic retry, because it would most likely happen again on every retry. The next
- * change signal loads the files again.
+ * too. An {@link Error}, such as {@link OutOfMemoryError}, is logged like any failure, but arms no
+ * automatic retry, because it would most likely happen again on every retry. The next change signal
+ * loads the files again.
  * <p>
  * A file whose content is in effect and is found empty may be in the middle of an in-place rewrite.
  * The loader can hold such a file back with {@link EmptiedFileException}: the reloader keeps the
- * current data, reports no failure, and reads the files again when the exception says.
+ * current data, logs no failure, and reads the files again when the exception says.
  * <p>
  * Debounced and retried reloads run on an executor that the caller owns. The {@link FileDataPoller}
  * of the same source can share it; {@link #newExecutor(int)} creates one for both.
@@ -62,9 +62,8 @@ final class FileDataReloader implements Closeable {
     /**
      * Reads every configured file and merges the entries.
      *
-     * @param retryDelay the reloader's retry delay, or zero if it does not retry. A loader may hold
-     *   an empty file back for a time based on it, because a retry reads the files again. With zero,
-     *   nothing would read them again, so it must not hold any back.
+     * @param retryDelay the reloader's retry delay. A loader may hold an empty file back for a time
+     *   based on it, because a retry reads the files again.
      * @return the merged result
      * @throws FileDataException if a file cannot be read or parsed, or the files cannot be merged
      * @throws EmptiedFileException if a file was found empty and is held back
@@ -111,43 +110,30 @@ final class FileDataReloader implements Closeable {
   }
 
   /**
-   * Receives the outcome of each reload.
+   * Receives the results to apply.
    * <p>
-   * Both methods are called with the reload lock held, so calls never overlap with each other
-   * or with another reload. Neither method may call back into {@link FileDataReloader#close()}.
+   * It is called with the reload lock held, so calls never overlap with each other or with another
+   * reload. It may not call back into {@link FileDataReloader#close()}.
    */
   interface Handler {
     /**
      * Called with each successfully merged result. An exception thrown here fails the reload: it is
-     * reported through {@link #onError(FileDataException)}, nothing from the load is remembered as
-     * the last good result, and the reload is retried. An {@link Error} fails it the same way but
-     * arms no retry.
+     * logged, nothing from the load is remembered as the last good result, and the reload is
+     * retried. An {@link Error} fails it the same way but arms no retry.
      *
      * @param result the merged data
      */
     void apply(LoadResult result);
-
-    /**
-     * Called when a reload fails, including when {@link #apply(LoadResult)} throws, once per
-     * distinct failure. With automatic retries, repeats of an identical failure do not call this
-     * again. A success re-arms it. The reloader logs failures itself, so implementations only need
-     * to update their own state. A load that defers an empty file and reads it again later is not a
-     * failure and does not call this.
-     *
-     * @param e the failure
-     */
-    void onError(FileDataException e);
   }
 
   private final Loader loader;
   private final Handler handler;
   private final ScheduledExecutorService executor;
   private final LDLogger logger;
-  private final long debounceDelayMillis;
-  private final long retryDelayMillis;
-  // What reload() returns when no retry is needed.
+  private final Duration debounceDelay;
+  private final Duration retryDelay;
+  // What load() returns when no retry is needed.
   private static final long NO_RETRY = -1;
-  private final boolean skipUnchanged;
 
   // Serializes the load work between reloadNow and the executor.
   private final Object reloadLock = new Object();
@@ -172,18 +158,15 @@ final class FileDataReloader implements Closeable {
    * change signals to {@link #trigger()}, and calls {@link #close()} when finished.
    *
    * @param loader performs each full load
-   * @param handler receives results and failures
+   * @param handler receives the results to apply
    * @param executor runs the debounced and retried reloads. The caller owns it and shuts it down after
    *   closing the reloader. Nothing is scheduled on it before the first {@link #trigger()} call or the
    *   first load that arms a retry.
    * @param logger receives log output about reloads and failures
    * @param debounceDelay how long to wait after a trigger for further triggers to settle before
-   *   reloading. Zero or negative reloads on every trigger without waiting.
-   * @param retryDelay how long to wait after a failed reload before retrying without a trigger. A
-   *   load that holds back an empty file says itself when to load again. Zero or negative disables
-   *   the automatic retry, and the loader then parses an empty file as it is.
-   * @param skipUnchanged if true, a successful load whose raw file contents are identical to the
-   *   last applied contents does not call the apply callback
+   *   reloading
+   * @param retryDelay how long to wait after a failed reload before retrying without a trigger. It
+   *   must be positive. A load that holds back an empty file says itself when to load again.
    */
   FileDataReloader(
       Loader loader,
@@ -191,16 +174,14 @@ final class FileDataReloader implements Closeable {
       ScheduledExecutorService executor,
       LDLogger logger,
       Duration debounceDelay,
-      Duration retryDelay,
-      boolean skipUnchanged
+      Duration retryDelay
   ) {
     this.loader = loader;
     this.handler = handler;
     this.executor = executor;
     this.logger = logger;
-    this.debounceDelayMillis = debounceDelay == null ? 0 : debounceDelay.toMillis();
-    this.retryDelayMillis = retryDelay == null ? 0 : retryDelay.toMillis();
-    this.skipUnchanged = skipUnchanged;
+    this.debounceDelay = debounceDelay;
+    this.retryDelay = retryDelay;
   }
 
   /**
@@ -228,7 +209,7 @@ final class FileDataReloader implements Closeable {
   }
 
   /**
-   * Synchronously loads the files and applies the result or reports the failure. Use it for the
+   * Synchronously loads the files and applies the result or logs the failure. Use it for the
    * initial load. A failure here arms the same automatic retry as a failed triggered reload.
    * <p>
    * Change detection can start before this call, so that it detects a change made while the files
@@ -252,8 +233,7 @@ final class FileDataReloader implements Closeable {
       if (debounceFuture != null) {
         debounceFuture.cancel(false);
       }
-      debounceFuture = schedule(() -> runReload(false),
-          TimeUnit.MILLISECONDS.toNanos(Math.max(debounceDelayMillis, 0)));
+      debounceFuture = schedule(() -> runReload(false), debounceDelay.toNanos());
     }
   }
 
@@ -289,16 +269,6 @@ final class FileDataReloader implements Closeable {
    */
   long getLastRequestedRetryNanos() {
     return lastRequestedRetryNanos;
-  }
-
-  /**
-   * Formats a failure for logging.
-   *
-   * @param e the failure
-   * @return the message, followed by the cause in brackets when there is one
-   */
-  static String describe(FileDataException e) {
-    return e.getDescription();
   }
 
   // Called inside the reload lock after every load, so that the retry is the one that the latest load
@@ -366,7 +336,7 @@ final class FileDataReloader implements Closeable {
 
     LoadResult result;
     try {
-      result = loader.load(retryDelayMillis > 0 ? Duration.ofMillis(retryDelayMillis) : Duration.ZERO);
+      result = loader.load(retryDelay);
     } catch (EmptiedFileException e) {
       return readAgainLater(e);
     } catch (FileDataException e) {
@@ -382,18 +352,17 @@ final class FileDataReloader implements Closeable {
       return NO_RETRY;
     }
 
-    // A success right after a failure must apply even when the content is unchanged since the
-    // last success. The consumer heard about the failure and may have moved to an interrupted
-    // state. Only apply tells it that things are good again.
+    // A success right after a failure is applied even when the content is unchanged since the last
+    // success, so that the consumer can log the data in effect after the logged failure.
     boolean recovering = lastErrorMessage != null;
     byte[] hash = result.getContentHash();
-    if (skipUnchanged && !recovering && hash != null && Arrays.equals(hash, lastGoodHash)) {
+    if (!recovering && Arrays.equals(hash, lastGoodHash)) {
       loader.accepted(result);
       return NO_RETRY;
     }
     // Nothing is remembered until the consumer has accepted the result. A result that the
-    // consumer rejects must not become the baseline that skip-unchanged compares against, and
-    // must not count as a recovery.
+    // consumer rejects must not become the baseline that unchanged content is compared against,
+    // and must not count as a recovery.
     try {
       handler.apply(result);
     } catch (RuntimeException e) {
@@ -411,9 +380,8 @@ final class FileDataReloader implements Closeable {
   // content is in effect may be in the middle of an in-place rewrite, a writer that truncates the file
   // and then writes the new content. Whatever the files' format, the load keeps the current data and
   // arms the retry without reporting a failure, for the time that the loader asks for. The change
-  // signal for the write starts a load sooner. The loader decides how long a file can be held back, and
-  // holds nothing back when retries are off, because nothing would read the file again. A closed
-  // reloader arms no retry.
+  // signal for the write starts a load sooner. The loader decides how long a file can be held back. A
+  // closed reloader arms no retry.
   private long readAgainLater(EmptiedFileException e) {
     for (Path path : e.getPaths()) {
       logger.debug("File {} is empty, possibly while it is being rewritten; reading it again before applying it", path);
@@ -422,7 +390,7 @@ final class FileDataReloader implements Closeable {
     return e.getRetryAfterNanos();
   }
 
-  // Reports a failure that an Error caused, such as OutOfMemoryError, and arms no retry. It would most
+  // Logs a failure that an Error caused, such as OutOfMemoryError, and arms no retry. It would most
   // likely happen again on every retry, and each attempt could take memory from the application. The
   // next change signal loads the files again.
   private long failWithoutRetry(FileDataException e) {
@@ -430,24 +398,21 @@ final class FileDataReloader implements Closeable {
     return NO_RETRY;
   }
 
-  // Reports a failure and returns when to retry.
+  // Logs a failure and returns when to retry.
   private long fail(FileDataException e) {
-    // Close may have happened while the files were being read. Deliver nothing and arm no retry.
+    // Close may have happened while the files were being read. Log nothing and arm no retry.
     if (closed.get()) {
       return NO_RETRY;
     }
-    long retryAfterNanos = retryDelayMillis > 0 ? TimeUnit.MILLISECONDS.toNanos(retryDelayMillis) : NO_RETRY;
-    // With automatic retries, a persistent failure would repeat the same log entry and the same
-    // callback on every attempt. Repeats of an identical failure are logged at debug level and do
-    // not call onError again. A consumer therefore sees one report per distinct failure.
-    String description = describe(e);
+    // A persistent failure would repeat the same log entry on every retry. Repeats of an identical
+    // failure are logged at debug level.
+    String description = e.getDescription();
     if (description.equals(lastErrorMessage)) {
       logger.debug("Unable to load flags: {}", description);
-      return retryAfterNanos;
+    } else {
+      lastErrorMessage = description;
+      logger.error("Unable to load flags: {}", description);
     }
-    lastErrorMessage = description;
-    logger.error("Unable to load flags: {}", description);
-    handler.onError(e);
-    return retryAfterNanos;
+    return retryDelay.toNanos();
   }
 }

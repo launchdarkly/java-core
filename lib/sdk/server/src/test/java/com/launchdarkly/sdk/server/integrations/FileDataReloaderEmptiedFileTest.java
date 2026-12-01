@@ -1,5 +1,6 @@
 package com.launchdarkly.sdk.server.integrations;
 
+import com.launchdarkly.logging.LDLogLevel;
 import com.launchdarkly.logging.LDLogger;
 import com.launchdarkly.logging.LogCapture;
 import com.launchdarkly.logging.Logs;
@@ -48,6 +49,7 @@ public class FileDataReloaderEmptiedFileTest {
   private static final Duration LONG_RETRY = Duration.ofMillis(1500);
   private static final long WAIT_MILLIS = 10000;
   private static final String REREAD_LOG = "DEBUG:Reading flag data again after a file was found empty";
+  private static final String FAILURE_PREFIX = "Unable to load flags: ";
 
   private final LogCapture logCapture = Logs.capture();
   private final LDLogger logger = LDLogger.withAdapter(logCapture, "");
@@ -64,11 +66,10 @@ public class FileDataReloaderEmptiedFileTest {
 
   /**
    * Records the value of the flag "flag" in each applied snapshot, or "none" when a snapshot does
-   * not have it, and every reported failure.
+   * not have it.
    */
   private static final class Recorder implements FileDataReloader.Handler {
     final List<String> applied = Collections.synchronizedList(new ArrayList<>());
-    final List<FileDataException> errors = Collections.synchronizedList(new ArrayList<>());
 
     @Override
     public void apply(LoadResult result) {
@@ -85,11 +86,6 @@ public class FileDataReloaderEmptiedFileTest {
         }
       }
       applied.add(value);
-    }
-
-    @Override
-    public void onError(FileDataException e) {
-      errors.add(e);
     }
   }
 
@@ -134,9 +130,30 @@ public class FileDataReloaderEmptiedFileTest {
   }
 
   private FileDataReloader reloader(CountingLoader loader, Recorder recorder, Duration retryDelay) {
-    FileDataReloader r = new FileDataReloader(loader, recorder, executor, logger, Duration.ZERO, retryDelay, true);
+    FileDataReloader r = new FileDataReloader(loader, recorder, executor, logger, Duration.ZERO, retryDelay);
     reloaders.add(r);
     return r;
+  }
+
+  // The failures logged at error level, without the prefix of the log message.
+  private List<String> failures() {
+    List<String> failures = new ArrayList<>();
+    for (LogCapture.Message m : logCapture.getMessages()) {
+      if (m.getLevel() == LDLogLevel.ERROR && m.getText().startsWith(FAILURE_PREFIX)) {
+        failures.add(m.getText().substring(FAILURE_PREFIX.length()));
+      }
+    }
+    return failures;
+  }
+
+  private void awaitFailures(int expected) throws InterruptedException {
+    long deadline = System.currentTimeMillis() + WAIT_MILLIS;
+    while (failures().size() < expected) {
+      if (System.currentTimeMillis() > deadline) {
+        throw new AssertionError("timed out waiting for " + expected + " failures, got " + failures());
+      }
+      Thread.sleep(5);
+    }
   }
 
   private static void awaitSize(List<?> list, int expected) throws InterruptedException {
@@ -280,7 +297,7 @@ public class FileDataReloaderEmptiedFileTest {
 
       InPlaceWrites.rewrite(file, "flagValues: [", () -> { });
       r.reloadNow();
-      assertEquals(1, recorder.errors.size());
+      assertEquals(1, failures().size());
       assertEquals(HOUR.toNanos(), r.getLastRequestedRetryNanos());
     }
   }
@@ -303,7 +320,7 @@ public class FileDataReloaderEmptiedFileTest {
       clock.addAndGet(HOUR.toNanos() * 5 / 100);
       r.reloadNow();
       assertEquals(Arrays.asList("a", "none"), recorder.applied);
-      assertTrue(recorder.errors.isEmpty());
+      assertTrue(failures().isEmpty());
     }
   }
 
@@ -331,7 +348,7 @@ public class FileDataReloaderEmptiedFileTest {
       InPlaceWrites.truncate(file);
       r.reloadNow();
       assertEquals(Collections.singletonList("a"), recorder.applied);
-      assertTrue(recorder.errors.isEmpty());
+      assertTrue(failures().isEmpty());
     }
   }
 
@@ -391,7 +408,7 @@ public class FileDataReloaderEmptiedFileTest {
       awaitSize(recorder.applied, 2);
 
       assertEquals(Arrays.asList("a", "b"), recorder.applied);
-      assertTrue(recorder.errors.isEmpty());
+      assertTrue(failures().isEmpty());
       assertThat(logCapture.getMessageStrings(), hasItem(readAgainLog(file)));
     }
   }
@@ -414,7 +431,7 @@ public class FileDataReloaderEmptiedFileTest {
       awaitSize(recorder.applied, 2);
       assertEquals(Arrays.asList("a", "none"), recorder.applied);
       assertEquals(3, loader.finished.get());
-      assertTrue(recorder.errors.isEmpty());
+      assertTrue(failures().isEmpty());
       assertThat(logCapture.getMessageStrings(), hasItem(REREAD_LOG));
     }
   }
@@ -431,10 +448,10 @@ public class FileDataReloaderEmptiedFileTest {
       InPlaceWrites.truncate(file);
       r.trigger();
       loader.awaitFinished(2);
-      assertTrue(recorder.errors.isEmpty());
+      assertTrue(failures().isEmpty());
 
-      awaitSize(recorder.errors, 1);
-      assertThat(FileDataReloader.describe(recorder.errors.get(0)),
+      awaitFailures(1);
+      assertThat(failures().get(0),
           containsString("the file has no content, which is not a JSON document"));
       assertEquals(Collections.singletonList("a"), recorder.applied);
     }
@@ -568,7 +585,7 @@ public class FileDataReloaderEmptiedFileTest {
   public void fileMovedToAnotherConfiguredPathIsDeferredWhenItIsRewritten() throws Exception {
     // Moving a file from one configured path to another leaves the same flags in effect. The load
     // after the move records that the content now comes from the new path, or an in-place rewrite
-    // of that path would be applied while it is empty. The skip-unchanged digest covers the paths,
+    // of that path would be applied while it is empty. The content digest covers the paths,
     // so that load is applied rather than skipped.
     try (TempDir dir = TempDir.create()) {
       Path a = write(dir, "a.yaml", yaml("a"));
@@ -650,7 +667,7 @@ public class FileDataReloaderEmptiedFileTest {
       // A load fails and arms the retry.
       InPlaceWrites.rewrite(file, "flagValues: [", () -> { });
       r.trigger();
-      awaitSize(recorder.errors, 1);
+      awaitFailures(1);
 
       // The file is rewritten again, and only the retry reads it while it is empty.
       InPlaceWrites.rewrite(file, yaml("b"), () -> loader.awaitFinished(3));
@@ -659,25 +676,6 @@ public class FileDataReloaderEmptiedFileTest {
 
       assertEquals(Arrays.asList("a", "b"), recorder.applied);
       assertThat(logCapture.getMessageStrings(), hasItem(readAgainLog(file)));
-    }
-  }
-
-  @Test
-  public void withoutRetriesAnEmptiedFileIsAppliedRightAway() throws Exception {
-    try (TempDir dir = TempDir.create()) {
-      Path file = write(dir, "overrides.yaml", yaml("a"));
-      CountingLoader loader = new CountingLoader(file);
-      Recorder recorder = new Recorder();
-      FileDataReloader r = reloader(loader, recorder, Duration.ZERO);
-      r.reloadNow();
-
-      InPlaceWrites.truncate(file);
-      r.trigger();
-      awaitSize(recorder.applied, 2);
-
-      assertEquals(Arrays.asList("a", "none"), recorder.applied);
-      assertEquals(2, loader.finished.get());
-      assertThat(logCapture.getMessageStrings(), not(hasItem(readAgainLog(file))));
     }
   }
 }

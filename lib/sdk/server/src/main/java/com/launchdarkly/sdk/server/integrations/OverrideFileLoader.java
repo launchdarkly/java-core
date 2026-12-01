@@ -174,7 +174,7 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
 
     /**
      * A digest of the raw content of every file that was read. Two loads with an equal digest produced
-     * the same data. The digest may be null when the runtime cannot compute one.
+     * the same data.
      */
     byte[] getContentHash() {
       return contentHash;
@@ -240,10 +240,9 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
   /**
    * Reads every configured file in order and merges the entries.
    *
-   * @param retryDelay the reloader's retry delay, or zero if it does not retry. A file whose content is
-   *   in effect and that is found empty is held back until it has stayed empty, without being written,
-   *   for this long, and for at most {@link #MAX_HOLD_RETRY_DELAYS} times this from the first load
-   *   that held it back. With zero, every file is parsed as it is.
+   * @param retryDelay the reloader's retry delay. A file whose content is in effect and that is found
+   *   empty is held back until it has stayed empty, without being written, for this long, and for at
+   *   most {@link #MAX_HOLD_RETRY_DELAYS} times this from the first load that held it back.
    * @return the merged result with a summary of each file
    * @throws FileDataException if a file that exists cannot be read or parsed, or the files cannot be
    *   merged, also when another file is held back
@@ -304,7 +303,7 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
         } else {
           reached.add(path);
         }
-        // One read feeds both the digest and the parse, so the skip-unchanged digest can never disagree
+        // One read feeds both the digest and the parse, so the content digest can never disagree
         // with the content that was applied.
         updateDigest(digest, path, raw);
         if (document == null) {
@@ -345,7 +344,7 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
       Map<String, ItemDescriptor> flags = data.get(FEATURES);
       Map<String, ItemDescriptor> segments = data.get(SEGMENTS);
       return new LoadResult(all.build(), files, flags == null ? 0 : flags.size(),
-          segments == null ? 0 : segments.size(), digest == null ? null : digest.digest());
+          segments == null ? 0 : segments.size(), digest.digest());
     } finally {
       if (heldBack.isEmpty()) {
         // A load that holds nothing back, whether it is applied, skipped as unchanged, or fails,
@@ -381,12 +380,9 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
     return earlier != null ? earlier : e;
   }
 
-  // Adds a file to the skip-unchanged digest: its path, whether it exists, and its content. The format
+  // Adds a file to the content digest: its path, whether it exists, and its content. The format
   // depends on the path, so the same bytes at another path can be different data.
   private static void updateDigest(MessageDigest digest, Path path, byte[] raw) {
-    if (digest == null) {
-      return;
-    }
     digest.update(path.toString().getBytes(StandardCharsets.UTF_8));
     digest.update((byte) 0);
     digest.update((byte) (raw == null ? 0 : 1));
@@ -523,9 +519,8 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
   // rewritten in turn or emptied in staggered turns, and a file that was read during a long failure
   // of another file has a fresh bound when that failure ends. A file whose content is not in effect,
   // such as a placeholder that has always been empty, or a file whose empty state was applied, is
-  // parsed right away. A zero retry delay, which means that the reloader does not retry, holds nothing
-  // back: nothing would read the file again. Elapsed times are differences of monotonic clock
-  // readings, which do not overflow.
+  // parsed right away. Elapsed times are differences of monotonic clock readings, which do not
+  // overflow.
   private boolean shouldHoldBack(Path path, Duration retryDelay, long now) {
     if (!Boolean.TRUE.equals(appliedHadContent.get(path))) {
       return false;
@@ -603,7 +598,7 @@ final class OverrideFileLoader implements FileDataReloader.Loader {
       return MessageDigest.getInstance("SHA-256");
     } catch (NoSuchAlgorithmException e) {
       // COVERAGE: every Java runtime provides SHA-256
-      return null;
+      throw new IllegalStateException(e);
     }
   }
 }

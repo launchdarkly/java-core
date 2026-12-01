@@ -476,7 +476,7 @@ public class OverrideFileLoaderTest {
         fail("expected a parse failure");
       } catch (FileDataException e) {
         assertEquals("file " + file + ": unable to parse YAML: while parsing a flow sequence (line 2, column 9):"
-            + " expected ',' or ']', but got : (line 3, column 8)", FileDataReloader.describe(e));
+            + " expected ',' or ']', but got : (line 3, column 8)", e.getDescription());
       }
     }
   }

@@ -191,7 +191,7 @@ final class FileDataWatcher implements Closeable, Runnable {
     this.registrar = registrar;
     this.watchedFilePaths = watchedFilePaths;
     this.configuredDirectories = configuredDirectories;
-    this.directoryRetryDelayNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(directoryRetryDelay.toMillis(), 1));
+    this.directoryRetryDelayNanos = directoryRetryDelay.toNanos();
     this.logger = logger;
     this.thread = new Thread(this, "LaunchDarkly-FileDataWatcher");
     this.thread.setDaemon(true);

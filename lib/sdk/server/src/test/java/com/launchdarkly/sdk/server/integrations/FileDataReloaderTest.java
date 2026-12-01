@@ -1,5 +1,6 @@
 package com.launchdarkly.sdk.server.integrations;
 
+import com.launchdarkly.logging.LDLogLevel;
 import com.launchdarkly.logging.LDLogger;
 import com.launchdarkly.logging.LogCapture;
 import com.launchdarkly.logging.Logs;
@@ -28,7 +29,6 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
@@ -39,6 +39,9 @@ import static org.junit.Assert.assertTrue;
 @SuppressWarnings("javadoc")
 public class FileDataReloaderTest {
   private static final Duration SHORT = Duration.ofMillis(50);
+  // A retry delay that does not come during a test.
+  private static final Duration HOUR = Duration.ofHours(1);
+  private static final String FAILURE_PREFIX = "Unable to load flags: ";
   private static final long WAIT_MILLIS = 5000;
 
   private final LogCapture logCapture = Logs.capture();
@@ -62,10 +65,6 @@ public class FileDataReloaderTest {
     return new LoadResult(Collections.emptyList(), Collections.emptyList(), 0, 0, hash);
   }
 
-  private static LoadResult resultWithoutHash() {
-    return new LoadResult(Collections.emptyList(), Collections.emptyList(), 0, 0, null);
-  }
-
   private static FileDataException failure(String message) {
     return new FileDataException(message, null, null);
   }
@@ -80,7 +79,7 @@ public class FileDataReloaderTest {
   /**
    * A scripted loader: each call takes the next step from the queue. A step either returns a result
    * or throws. When the queue is empty the last step repeats. It records the argument of each call
-   * and every accepted result.
+   * and every accepted result. A throwable set in throwOnAccepted is thrown by the next accepted call.
    */
   private static final class ScriptedLoader implements FileDataReloader.Loader {
     final AtomicInteger calls = new AtomicInteger();
@@ -90,6 +89,7 @@ public class FileDataReloaderTest {
     volatile Step last;
     volatile CountDownLatch entered;
     volatile CountDownLatch release;
+    volatile Throwable throwOnAccepted;
 
     ScriptedLoader then(LoadResult result) {
       steps.add(() -> result);
@@ -158,27 +158,29 @@ public class FileDataReloaderTest {
     @Override
     public void accepted(LoadResult result) {
       accepted.add(result);
+      Throwable thrown = throwOnAccepted;
+      if (thrown != null) {
+        throwOnAccepted = null;
+        if (thrown instanceof Error) {
+          throw (Error) thrown;
+        }
+        throw (RuntimeException) thrown;
+      }
     }
   }
 
   private static class RecordingHandler implements FileDataReloader.Handler {
     final List<LoadResult> applied = Collections.synchronizedList(new ArrayList<>());
-    final List<FileDataException> errors = Collections.synchronizedList(new ArrayList<>());
 
     @Override
     public void apply(LoadResult result) {
       applied.add(result);
     }
-
-    @Override
-    public void onError(FileDataException e) {
-      errors.add(e);
-    }
   }
 
   private FileDataReloader reloader(ScriptedLoader loader, RecordingHandler handler,
-      Duration debounce, Duration retry, boolean skipUnchanged) {
-    FileDataReloader r = new FileDataReloader(loader, handler, executor, logger, debounce, retry, skipUnchanged);
+      Duration debounce, Duration retry) {
+    FileDataReloader r = new FileDataReloader(loader, handler, executor, logger, debounce, retry);
     reloaders.add(r);
     return r;
   }
@@ -188,6 +190,27 @@ public class FileDataReloaderTest {
     while (counter.get() < expected) {
       if (System.currentTimeMillis() > deadline) {
         throw new AssertionError("timed out waiting for count " + expected + ", got " + counter.get());
+      }
+      Thread.sleep(5);
+    }
+  }
+
+  // The failures logged at error level, without the prefix of the log message.
+  private List<String> failures() {
+    List<String> failures = new ArrayList<>();
+    for (LogCapture.Message m : logCapture.getMessages()) {
+      if (m.getLevel() == LDLogLevel.ERROR && m.getText().startsWith(FAILURE_PREFIX)) {
+        failures.add(m.getText().substring(FAILURE_PREFIX.length()));
+      }
+    }
+    return failures;
+  }
+
+  private void awaitFailures(int expected) throws InterruptedException {
+    long deadline = System.currentTimeMillis() + WAIT_MILLIS;
+    while (failures().size() < expected) {
+      if (System.currentTimeMillis() > deadline) {
+        throw new AssertionError("timed out waiting for " + expected + " failures, got " + failures());
       }
       Thread.sleep(5);
     }
@@ -208,35 +231,33 @@ public class FileDataReloaderTest {
     LoadResult result = resultWithHash(1);
     ScriptedLoader loader = new ScriptedLoader().then(result);
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
 
     r.reloadNow();
 
     assertEquals(1, loader.calls.get());
     assertEquals(1, handler.applied.size());
     assertEquals(result, handler.applied.get(0));
-    assertTrue(handler.errors.isEmpty());
+    assertTrue(failures().isEmpty());
   }
 
   @Test
-  public void failedLoadReportsErrorAndAppliesNothing() {
+  public void failedLoadIsLoggedAndAppliesNothing() {
     ScriptedLoader loader = new ScriptedLoader().thenFail("bad file");
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
 
     r.reloadNow();
 
     assertTrue(handler.applied.isEmpty());
-    assertEquals(1, handler.errors.size());
-    assertThat(FileDataReloader.describe(handler.errors.get(0)), equalTo("bad file"));
-    assertThat(logCapture.getMessageStrings(), hasItem("ERROR:Unable to load flags: bad file"));
+    assertEquals(Collections.singletonList("bad file"), failures());
   }
 
   @Test
   public void reloaderThatIsNeverTriggeredSchedulesNothing() {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, SHORT, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, SHORT, SHORT);
 
     r.reloadNow();
 
@@ -261,7 +282,7 @@ public class FileDataReloaderTest {
   public void closeCancelsAPendingReloadAndLeavesTheExecutorRunning() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).then(resultWithHash(2));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ofMillis(200), Duration.ZERO, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ofMillis(200), HOUR);
     r.reloadNow();
     r.trigger();
 
@@ -277,7 +298,7 @@ public class FileDataReloaderTest {
   public void triggerAfterTheExecutorIsShutDownDoesNotThrow() {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, SHORT, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, SHORT, SHORT);
     r.reloadNow();
     executor.shutdownNow();
 
@@ -290,7 +311,7 @@ public class FileDataReloaderTest {
   public void triggerReloadsAfterDebounceDelay() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).then(resultWithHash(2));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, SHORT, Duration.ZERO, true);
+    FileDataReloader r = reloader(loader, handler, SHORT, HOUR);
     r.reloadNow();
 
     r.trigger();
@@ -303,7 +324,7 @@ public class FileDataReloaderTest {
   public void debounceCoalescesBurstOfTriggersIntoOneReload() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).then(resultWithHash(2));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ofMillis(150), Duration.ZERO, false);
+    FileDataReloader r = reloader(loader, handler, Duration.ofMillis(150), HOUR);
     r.reloadNow();
 
     for (int i = 0; i < 10; i++) {
@@ -320,7 +341,7 @@ public class FileDataReloaderTest {
   public void debounceWindowIsExtendedByEachTrigger() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).then(resultWithHash(2));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ofMillis(200), Duration.ZERO, false);
+    FileDataReloader r = reloader(loader, handler, Duration.ofMillis(200), HOUR);
     r.reloadNow();
 
     // Triggers arrive every 50ms for 400ms. The window is 200ms, so no reload happens while they
@@ -338,9 +359,9 @@ public class FileDataReloaderTest {
 
   @Test
   public void zeroDebounceReloadsOnEveryTrigger() throws Exception {
-    ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1));
+    ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).then(resultWithHash(2)).then(resultWithHash(3));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, false);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
     r.reloadNow();
 
     r.trigger();
@@ -355,7 +376,7 @@ public class FileDataReloaderTest {
   public void failedInitialLoadRetriesWithoutFurtherTriggers() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().thenFail("first").thenFail("first").then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
 
     r.reloadNow();
 
@@ -369,18 +390,13 @@ public class FileDataReloaderTest {
     ScriptedLoader loader = new ScriptedLoader().thenFail("same").thenFail("same").thenFail("same")
         .thenFail("different").then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
 
     r.reloadNow();
 
     awaitSize(handler.applied, 1);
-    assertEquals(2, handler.errors.size());
-    assertThat(FileDataReloader.describe(handler.errors.get(0)), equalTo("same"));
-    assertThat(FileDataReloader.describe(handler.errors.get(1)), equalTo("different"));
-    List<String> messages = logCapture.getMessageStrings();
-    assertEquals(1, messages.stream().filter(m -> m.equals("ERROR:Unable to load flags: same")).count());
-    assertThat(messages, hasItem("DEBUG:Unable to load flags: same"));
-    assertThat(messages, hasItem("ERROR:Unable to load flags: different"));
+    assertEquals(Arrays.asList("same", "different"), failures());
+    assertThat(logCapture.getMessageStrings(), hasItem("DEBUG:Unable to load flags: same"));
   }
 
   @Test
@@ -388,21 +404,21 @@ public class FileDataReloaderTest {
     ScriptedLoader loader = new ScriptedLoader().thenFail("same").then(resultWithHash(1)).thenFail("same")
         .then(resultWithHash(2));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
 
     r.reloadNow(); // fails, retry applies result 1
     awaitSize(handler.applied, 1);
     r.trigger(); // fails again with the same message, retry applies result 2
     awaitSize(handler.applied, 2);
 
-    assertEquals(2, handler.errors.size());
+    assertEquals(Arrays.asList("same", "same"), failures());
   }
 
   @Test
   public void retryStopsAfterSuccess() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().thenFail("first").then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
 
     r.reloadNow();
     awaitSize(handler.applied, 1);
@@ -416,7 +432,7 @@ public class FileDataReloaderTest {
   public void reloadWithUnchangedContentIsSkipped() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).then(resultWithHash(1)).then(resultWithHash(2));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
 
     r.reloadNow();
     r.trigger();
@@ -432,35 +448,11 @@ public class FileDataReloaderTest {
   public void recoveryAppliesEvenWhenContentIsUnchanged() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).thenFail("broken").then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
 
     r.reloadNow();
     r.trigger();
-    awaitSize(handler.errors, 1);
-    r.trigger();
-
-    awaitSize(handler.applied, 2);
-  }
-
-  @Test
-  public void everyReloadIsAppliedWhenSkipUnchangedIsOff() throws Exception {
-    ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1));
-    RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, false);
-
-    r.reloadNow();
-    r.trigger();
-
-    awaitSize(handler.applied, 2);
-  }
-
-  @Test
-  public void nullHashIsNeverTreatedAsUnchanged() throws Exception {
-    ScriptedLoader loader = new ScriptedLoader().then(resultWithoutHash());
-    RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, true);
-
-    r.reloadNow();
+    awaitFailures(1);
     r.trigger();
 
     awaitSize(handler.applied, 2);
@@ -470,7 +462,7 @@ public class FileDataReloaderTest {
   public void closeStopsFurtherReloads() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, false);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
     r.reloadNow();
 
     r.close();
@@ -486,7 +478,7 @@ public class FileDataReloaderTest {
   public void closeCancelsPendingRetry() throws Exception {
     ScriptedLoader loader = new ScriptedLoader().thenFail("broken");
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ofMillis(100), true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ofMillis(100));
     r.reloadNow();
 
     r.close();
@@ -498,7 +490,7 @@ public class FileDataReloaderTest {
   @Test
   public void closeIsIdempotent() {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1));
-    FileDataReloader r = reloader(loader, new RecordingHandler(), SHORT, SHORT, true);
+    FileDataReloader r = reloader(loader, new RecordingHandler(), SHORT, SHORT);
     r.trigger();
     r.close();
     r.close();
@@ -510,7 +502,7 @@ public class FileDataReloaderTest {
     loader.entered = new CountDownLatch(1);
     loader.release = new CountDownLatch(1);
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, false);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
 
     r.trigger();
     assertTrue(loader.entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS));
@@ -536,7 +528,7 @@ public class FileDataReloaderTest {
     loader.entered = entered;
     loader.release = release;
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
 
     Thread caller = new Thread(r::reloadNow);
     caller.start();
@@ -567,7 +559,7 @@ public class FileDataReloaderTest {
     loader.entered = entered;
     loader.release = release;
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, false);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
 
     r.trigger();
     assertTrue(entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS));
@@ -606,14 +598,13 @@ public class FileDataReloaderTest {
         super.apply(r);
       }
     };
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
 
-    // The initial load's apply throws. The reload returns normally and reports the failure.
+    // The initial load's apply throws. The reload returns normally and logs the failure.
     r.reloadNow();
     assertTrue(handler.applied.isEmpty());
-    assertEquals(1, handler.errors.size());
-    assertThat(handler.errors.get(0).getCause(), instanceOf(IllegalStateException.class));
-    assertThat(logCapture.getMessageStrings(), hasItem(startsWith("ERROR:Unable to load flags:")));
+    assertEquals(Collections.singletonList("unable to apply flag data"
+        + " [java.lang.IllegalStateException: consumer failed]"), failures());
 
     // The retry applies the same content without a further trigger.
     awaitSize(handler.applied, 1);
@@ -630,14 +621,12 @@ public class FileDataReloaderTest {
     ScriptedLoader loader = new ScriptedLoader().thenThrow(new IllegalStateException("loader failed"))
         .then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
 
     r.reloadNow();
 
-    assertEquals(1, handler.errors.size());
-    assertThat(handler.errors.get(0).getCause(), instanceOf(IllegalStateException.class));
-    assertThat(logCapture.getMessageStrings(), hasItem("ERROR:Unable to load flags: unexpected error while"
-        + " loading flag data [java.lang.IllegalStateException: loader failed]"));
+    assertEquals(Collections.singletonList("unexpected error while loading flag data"
+        + " [java.lang.IllegalStateException: loader failed]"), failures());
     assertEquals(SHORT.toNanos(), r.getLastRequestedRetryNanos());
     // The retry loads again without a further trigger.
     awaitSize(handler.applied, 1);
@@ -648,15 +637,13 @@ public class FileDataReloaderTest {
     ScriptedLoader loader = new ScriptedLoader().thenThrow(new OutOfMemoryError("simulated"))
         .then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
 
     // The initial load does not throw the Error into the caller.
     r.reloadNow();
 
-    assertEquals(1, handler.errors.size());
-    assertThat(handler.errors.get(0).getCause(), instanceOf(OutOfMemoryError.class));
-    assertThat(logCapture.getMessageStrings(), hasItem("ERROR:Unable to load flags: unexpected error while"
-        + " loading flag data [java.lang.OutOfMemoryError: simulated]"));
+    assertEquals(Collections.singletonList("unexpected error while loading flag data"
+        + " [java.lang.OutOfMemoryError: simulated]"), failures());
     assertEquals(-1, r.getLastRequestedRetryNanos());
     Thread.sleep(SHORT.toMillis() * 4);
     assertEquals(1, loader.calls.get());
@@ -680,15 +667,14 @@ public class FileDataReloaderTest {
         super.apply(r);
       }
     };
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
 
     // A triggered reload runs on the executor, where an Error would otherwise end in a future that
     // nothing reads.
     r.trigger();
-    awaitSize(handler.errors, 1);
-    assertThat(handler.errors.get(0).getCause(), instanceOf(OutOfMemoryError.class));
-    assertThat(logCapture.getMessageStrings(), hasItem("ERROR:Unable to load flags: unable to apply flag data"
-        + " [java.lang.OutOfMemoryError: simulated]"));
+    awaitFailures(1);
+    assertEquals(Collections.singletonList("unable to apply flag data"
+        + " [java.lang.OutOfMemoryError: simulated]"), failures());
     Thread.sleep(SHORT.toMillis() * 4);
     assertEquals(1, loader.calls.get());
     assertEquals(-1, r.getLastRequestedRetryNanos());
@@ -700,34 +686,26 @@ public class FileDataReloaderTest {
 
   @Test
   public void runtimeExceptionThatEscapesAReloadIsLoggedAndTheWorkerSurvives() throws Exception {
-    escapingThrowableIsLoggedAndTheWorkerSurvives(new IllegalStateException("handler failed"));
+    escapingThrowableIsLoggedAndTheWorkerSurvives(new IllegalStateException("accepted failed"));
   }
 
   @Test
   public void errorThatEscapesAReloadIsLoggedAndTheWorkerSurvives() throws Exception {
-    escapingThrowableIsLoggedAndTheWorkerSurvives(new LinkageError("handler failed"));
+    escapingThrowableIsLoggedAndTheWorkerSurvives(new LinkageError("accepted failed"));
   }
 
-  // The handler's error callback throws, so the throwable leaves the reload itself.
+  // The loader's accepted callback throws, so the throwable leaves the reload itself.
   private void escapingThrowableIsLoggedAndTheWorkerSurvives(Throwable thrown) throws Exception {
-    ScriptedLoader loader = new ScriptedLoader().thenFail("bad file").then(resultWithHash(1));
-    RecordingHandler handler = new RecordingHandler() {
-      @Override
-      public void onError(FileDataException e) {
-        super.onError(e);
-        if (thrown instanceof Error) {
-          throw (Error) thrown;
-        }
-        throw (RuntimeException) thrown;
-      }
-    };
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, false);
+    ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).then(resultWithHash(2));
+    loader.throwOnAccepted = thrown;
+    RecordingHandler handler = new RecordingHandler();
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
 
     r.trigger();
-    awaitSize(handler.errors, 1);
+    awaitSize(handler.applied, 1);
     // The worker still runs the next reload, and the throwable was logged.
     r.trigger();
-    awaitSize(handler.applied, 1);
+    awaitSize(handler.applied, 2);
     assertThat(logCapture.getMessageStrings(),
         hasItem(startsWith("ERROR:Unexpected error while reloading flag data:")));
   }
@@ -742,7 +720,7 @@ public class FileDataReloaderTest {
     LoadResult rewritten = resultWithHash(2);
     ScriptedLoader loader = new ScriptedLoader().then(first).thenEmptied(EMPTIED).then(rewritten);
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
     r.reloadNow();
 
     // The load that finds the file emptied applies nothing. Only the retry, with no further
@@ -753,7 +731,6 @@ public class FileDataReloaderTest {
     assertEquals(first, handler.applied.get(0));
     assertEquals(rewritten, handler.applied.get(1));
     assertEquals(3, loader.calls.get());
-    assertTrue(handler.errors.isEmpty());
     List<String> messages = logCapture.getMessageStrings();
     assertThat(messages, hasItem(READ_AGAIN_MESSAGE));
     assertThat(messages, hasItem("DEBUG:Reading flag data again after a file was found empty"));
@@ -771,7 +748,7 @@ public class FileDataReloaderTest {
     ScriptedLoader loader = new ScriptedLoader().thenFail("broken").thenEmptied(EMPTIED, Duration.ofMillis(30))
         .then(rewritten);
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ofHours(1), true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
     r.reloadNow();
     r.reloadNow();
 
@@ -786,7 +763,7 @@ public class FileDataReloaderTest {
     Duration retryDelay = Duration.ofMillis(200);
     ScriptedLoader loader = new ScriptedLoader().thenFail("broken").then(resultWithHash(1));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, retryDelay, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, retryDelay);
     r.reloadNow();
     r.reloadNow();
     assertEquals(1, handler.applied.size());
@@ -802,7 +779,7 @@ public class FileDataReloaderTest {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).thenEmptied(EMPTIED, Duration.ofMillis(30))
         .then(rewritten);
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ofHours(1), true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
     r.reloadNow();
 
     r.trigger();
@@ -819,27 +796,22 @@ public class FileDataReloaderTest {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).thenEmptied(EMPTIED, Duration.ofMillis(30))
         .thenFail("broken").then(resultWithHash(2));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ofHours(1), true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
     r.reloadNow();
 
     r.trigger();
-    awaitSize(handler.errors, 1);
+    awaitFailures(1);
     Thread.sleep(300);
     assertEquals(3, loader.calls.get());
     assertEquals(1, handler.applied.size());
-    assertEquals(Duration.ofHours(1).toNanos(), r.getLastRequestedRetryNanos());
+    assertEquals(HOUR.toNanos(), r.getLastRequestedRetryNanos());
   }
 
   @Test
-  public void loaderIsGivenTheRetryDelayOrZeroWithoutRetries() {
-    ScriptedLoader withRetries = new ScriptedLoader().then(resultWithHash(1));
-    reloader(withRetries, new RecordingHandler(), Duration.ZERO, SHORT, true).reloadNow();
-    assertEquals(Collections.singletonList(SHORT), withRetries.retryDelayArguments);
-
-    // Without retries nothing would read a deferred file again, so the loader must not defer one.
-    ScriptedLoader withoutRetries = new ScriptedLoader().then(resultWithHash(1));
-    reloader(withoutRetries, new RecordingHandler(), Duration.ZERO, Duration.ofMillis(-1), true).reloadNow();
-    assertEquals(Collections.singletonList(Duration.ZERO), withoutRetries.retryDelayArguments);
+  public void loaderIsGivenTheRetryDelay() {
+    ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1));
+    reloader(loader, new RecordingHandler(), Duration.ZERO, SHORT).reloadNow();
+    assertEquals(Collections.singletonList(SHORT), loader.retryDelayArguments);
   }
 
   @Test
@@ -861,7 +833,7 @@ public class FileDataReloaderTest {
         super.apply(r);
       }
     };
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ZERO, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, HOUR);
     r.reloadNow();
     for (int i = 2; i <= 6; i++) {
       r.trigger();
@@ -878,13 +850,13 @@ public class FileDataReloaderTest {
     ScriptedLoader loader = new ScriptedLoader().then(resultWithHash(1)).thenEmptied(EMPTIED).thenFail("broken")
         .then(resultWithHash(2));
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
     r.reloadNow();
 
     r.trigger();
     awaitSize(handler.applied, 2);
     assertEquals(4, loader.calls.get());
-    assertEquals(1, handler.errors.size());
+    assertEquals(1, failures().size());
     List<String> messages = logCapture.getMessageStrings();
     assertThat(messages, hasItem("DEBUG:Reading flag data again after a file was found empty"));
     assertThat(messages, hasItem("DEBUG:Retrying flag data load after earlier failure"));
@@ -897,13 +869,13 @@ public class FileDataReloaderTest {
     LoadResult result = resultWithHash(1);
     ScriptedLoader loader = new ScriptedLoader().then(result).thenFail("broken").thenEmptied(EMPTIED).then(result);
     RecordingHandler handler = new RecordingHandler();
-    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT, true);
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, SHORT);
     r.reloadNow();
 
     r.trigger();
     awaitSize(handler.applied, 2);
     assertEquals(4, loader.calls.get());
-    assertEquals(1, handler.errors.size());
+    assertEquals(1, failures().size());
     assertThat(logCapture.getMessageStrings(), hasItem(READ_AGAIN_MESSAGE));
   }
 }
