@@ -229,9 +229,8 @@ public class OverrideFileLoaderTest {
         loader(good, bad).load(Duration.ZERO);
         fail("expected exception");
       } catch (FileDataException e) {
-        assertThat(e.getMessage(), containsString(bad.toString()));
-        assertThat(e.getMessage(), containsString("cannot parse JSON"));
-        assertThat(e.getCause(), instanceOf(com.google.gson.JsonSyntaxException.class));
+        assertThat(e.getMessage(), containsString(bad + ": cannot parse JSON: End of input (line 1, column 14)"));
+        assertNull(e.getCause());
       }
     }
   }

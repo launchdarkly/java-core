@@ -21,12 +21,8 @@ import java.util.concurrent.TimeoutException;
 
 import static com.launchdarkly.sdk.server.integrations.FileDataSourceTestData.getResourceContents;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.containsString;
-import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
-import static org.hamcrest.Matchers.not;
-import static org.hamcrest.Matchers.startsWith;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.fail;
@@ -137,14 +133,12 @@ public class FileSynchronizerReloadBehaviorTest {
           assertEquals(first.getStatus().getErrorInfo().getMessage(), second.getStatus().getErrorInfo().getMessage());
           awaitErrorMessages(errorsAfterFirstFailure + 1);
 
-          // Each failure is logged at error level as the plain description: the parser message and
-          // the cause in brackets. There is no prefix, and the description does not name the file.
+          // Each failure is logged at error level as the plain description: the parser's problem and
+          // its position. There is no prefix, and the description does not name the file.
           List<String> errors = errorMessages();
           assertThat(errors.size(), greaterThanOrEqualTo(2));
           for (String message : errors) {
-            assertThat(message, startsWith("cannot parse JSON [com.google.gson.JsonSyntaxException"));
-            assertThat(message, endsWith("]"));
-            assertThat(message, not(containsString(file.getPath().toString())));
+            assertEquals("cannot parse JSON: End of input (line 1, column 9)", message);
           }
           assertEquals(errors.get(0), first.getStatus().getErrorInfo().getMessage());
         }
