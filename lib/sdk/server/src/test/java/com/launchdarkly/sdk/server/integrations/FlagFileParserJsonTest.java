@@ -44,6 +44,12 @@ public class FlagFileParserJsonTest extends FlagFileParserTestBase {
   }
 
   @Test
+  public void malformedUnicodeEscapeIsDescribedWithoutTheCharactersAfterIt() throws Exception {
+    assertParseFails("{\"flagValues\": {\"f1\": \"\\user@example.com\"}}",
+        "cannot parse JSON: Malformed Unicode escape (line 1, column 26)");
+  }
+
+  @Test
   public void errorInAnotherFormIsDescribedWithoutItsMessage() {
     assertEquals("cannot parse JSON", JsonFlagFileParser.describe(new JsonSyntaxException("alice@example.com")));
   }
