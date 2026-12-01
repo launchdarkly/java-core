@@ -32,7 +32,7 @@ ext.versions = [
     "okhttp": "4.5.0",
     "testHelpers": "2.1.0",
     "redisStore": "3.2.0",
-    "dynamodbStore": "5.0.1",
+    "dynamodbStore": "5.0.2",
     "consulStore": "5.0.0",
     "launchdarklyJavaSdkCommon": project(":sdk").versions["launchdarklyJavaSdkCommon"]
 ]
