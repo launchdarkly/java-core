@@ -764,6 +764,38 @@ public class FileDataReloaderTest {
   }
 
   @Test
+  public void retryIsTheOneThatTheLatestLoadAsksFor() throws Exception {
+    // The first load fails and arms a retry after the retry delay, which does not come in this test.
+    // The next load holds back an emptied file and asks for a retry much sooner, and gets it.
+    LoadResult rewritten = resultWithHash(1);
+    ScriptedLoader loader = new ScriptedLoader().thenFail("broken").thenEmptied(EMPTIED, Duration.ofMillis(30))
+        .then(rewritten);
+    RecordingHandler handler = new RecordingHandler();
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, Duration.ofHours(1), true);
+    r.reloadNow();
+    r.reloadNow();
+
+    awaitSize(handler.applied, 1);
+    assertEquals(rewritten, handler.applied.get(0));
+    assertEquals(3, loader.calls.get());
+  }
+
+  @Test
+  public void loadThatSucceedsCancelsTheRetryThatAnEarlierLoadArmed() throws Exception {
+    // That load read every file again, so the retry has nothing left to do.
+    Duration retryDelay = Duration.ofMillis(200);
+    ScriptedLoader loader = new ScriptedLoader().thenFail("broken").then(resultWithHash(1));
+    RecordingHandler handler = new RecordingHandler();
+    FileDataReloader r = reloader(loader, handler, Duration.ZERO, retryDelay, true);
+    r.reloadNow();
+    r.reloadNow();
+    assertEquals(1, handler.applied.size());
+
+    Thread.sleep(retryDelay.toMillis() * 3);
+    assertEquals(2, loader.calls.get());
+  }
+
+  @Test
   public void holdIsRetriedAfterTheTimeTheLoaderAsksFor() throws Exception {
     // The loader asks for a retry sooner than the retry delay, which would not come in this test.
     LoadResult rewritten = resultWithHash(2);
