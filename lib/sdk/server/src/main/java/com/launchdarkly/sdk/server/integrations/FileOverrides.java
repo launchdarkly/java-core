@@ -54,7 +54,8 @@ public abstract class FileOverrides {
      * polling. It depends on notifications, which some file systems do not deliver reliably.
      * Watching follows changes to the configured files and to the files that configured symbolic
      * links lead to, including the update of a mounted Kubernetes ConfigMap. It does not follow a
-     * deployment that points a configured directory, or a link further along the path, at another
+     * deployment that replaces a configured directory, for example by renaming another directory to
+     * its name, or that points a configured directory, or a link further along the path, at another
      * location, such as a {@code current} link to a release directory. Use {@link #POLLING} for
      * such deployments.
      * Flag overrides are currently experimental and subject to change.
