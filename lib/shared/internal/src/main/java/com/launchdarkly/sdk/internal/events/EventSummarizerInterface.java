@@ -14,9 +14,8 @@ import java.util.List;
  * be called from EventProcessor's single message-processing thread.
  */
 public interface EventSummarizerInterface {
-  // Compatibility: this method stays abstract, and the overload with the override marker has a
-  // default. A summarizer outside this library that implements only this method still compiles.
-  // The Android SDK has such a summarizer.
+  // The override marker is a new parameter, so it is in a separate overload with a default.
+  // A new parameter on this method would break implementations outside this library.
   /**
    * Adds information about an evaluation that no override affected to the summary.
    *
@@ -66,8 +65,6 @@ public interface EventSummarizerInterface {
     LDContext context,
     boolean overrideAffected
   ) {
-    // Compatibility: a summarizer that implements only the method without the marker gets this
-    // default. It counts the evaluation without the marker.
     summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context);
   }
 

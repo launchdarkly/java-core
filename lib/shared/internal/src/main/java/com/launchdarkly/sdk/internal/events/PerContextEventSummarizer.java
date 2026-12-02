@@ -26,8 +26,8 @@ public final class PerContextEventSummarizer implements EventSummarizerInterface
     this.summarizersByContext = new HashMap<>();
   }
 
-  // Compatibility: the interface keeps this method abstract for summarizers outside this library.
-  // This class counts the evaluation as one that no override affected.
+  // The interface keeps this method so that existing implementations do not break. This class
+  // counts the evaluation as one that no override affected.
   @Override
   public void summarizeEvent(
     long timestamp,
