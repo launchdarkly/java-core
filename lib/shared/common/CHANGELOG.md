@@ -2,6 +2,13 @@
 
 All notable changes to the project will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [2.6.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-sdk-common-2.5.0...launchdarkly-java-sdk-common-2.6.0) (2026-12-02)
+
+
+### Features
+
+* Add the overrideAffected indicator to EvaluationReason ([#298](https://github.com/launchdarkly/java-core/issues/298)) ([cd28eb7](https://github.com/launchdarkly/java-core/commit/cd28eb788c5cf3b15770cecdf31ed3c3b6664ac3))
+
 ## [2.5.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-sdk-common-2.4.0...launchdarkly-java-sdk-common-2.5.0) (2026-07-13)
 
 
