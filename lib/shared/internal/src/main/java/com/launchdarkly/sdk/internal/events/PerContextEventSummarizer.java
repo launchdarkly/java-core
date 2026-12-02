@@ -36,6 +36,7 @@ public final class PerContextEventSummarizer implements EventSummarizerInterface
    * @param value        the result value
    * @param defaultValue the application default value
    * @param context      the evaluation context
+   * @param overrideAffected true if an override affected the evaluation
    */
   @Override
   public void summarizeEvent(
@@ -45,7 +46,8 @@ public final class PerContextEventSummarizer implements EventSummarizerInterface
     int variation,
     LDValue value,
     LDValue defaultValue,
-    LDContext context
+    LDContext context,
+    boolean overrideAffected
   ) {
     // Not computeIfAbsent: Android below API 24 has neither it nor java.util.function.
     EventSummarizer summarizer = summarizersByContext.get(context);
@@ -55,7 +57,8 @@ public final class PerContextEventSummarizer implements EventSummarizerInterface
     }
 
     // Delegate to the per-context summarizer
-    summarizer.summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context);
+    summarizer.summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context,
+        overrideAffected);
   }
 
   /**
