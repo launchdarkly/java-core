@@ -10,6 +10,7 @@ import com.launchdarkly.sdk.server.interfaces.DataSourceStatusProvider;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.security.cert.CertificateException;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -18,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -76,6 +78,58 @@ public class PollingSynchronizerImplTest extends BaseTest {
             );
         } catch (Exception e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    @Test
+    public void fallbackTTLFromHeaders() throws Exception {
+        String[] values = {"30", "invalid", "1.5"};
+        Duration[] expected = {Duration.ofSeconds(30), null, null};
+        for (int i = 0; i < values.length; i++) {
+            FDv2Requestor requestor = mockRequestor();
+            okhttp3.Headers headers = new okhttp3.Headers.Builder()
+                    .add("x-ld-fd-fallback", "true")
+                    .add("x-ld-fd-fallback-ttl", values[i]).build();
+            when(requestor.Poll(any(Selector.class))).thenReturn(CompletableFuture.completedFuture(
+                    FDv2Requestor.FDv2PayloadResponse.success(makeSuccessResponse().getEvents(), headers, 200)));
+            ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+            try (PollingSynchronizerImpl synchronizer = new PollingSynchronizerImpl(
+                    requestor, testLogger, mockSelectorSource(), executor, Duration.ofHours(1))) {
+                FDv2SourceResult result = synchronizer.next().get(5, TimeUnit.SECONDS);
+                assertTrue(result.isFdv1Fallback());
+                assertEquals(expected[i], result.getFdv1Fallback().get().getTtl());
+                assertEquals(expected[i], result.withResetThresholdMet().withCompletion(v -> null).getFdv1Fallback().get().getTtl());
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    public void goodbyeFallbackTTL() throws Exception {
+        String[] fields = {"", ",\"protocolFallbackTTL\":0.05", ",\"protocolFallbackTTL\":\"invalid\"", ",\"protocolFallbackTTL\":null"};
+        Duration[] expected = {null, Duration.ofMillis(50), Duration.ZERO, null};
+        for (int i = 0; i < fields.length; i++) {
+            FDv2Requestor requestor = mockRequestor();
+            String json = "{\"events\":[{\"event\":\"goodbye\",\"data\":{\"reason\":\"fallback\"" + fields[i] + "}}]}";
+            when(requestor.Poll(any(Selector.class))).thenReturn(CompletableFuture.completedFuture(
+                    FDv2Requestor.FDv2PayloadResponse.success(
+                            com.launchdarkly.sdk.internal.fdv2.payloads.FDv2Event.parseEventsArray(json),
+                            okhttp3.Headers.of(), 200)));
+            ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+            try (PollingSynchronizerImpl synchronizer = new PollingSynchronizerImpl(
+                    requestor, testLogger, mockSelectorSource(), executor, Duration.ofHours(1))) {
+                FDv2SourceResult result = synchronizer.next().get(5, TimeUnit.SECONDS);
+                assertEquals(SourceSignal.GOODBYE, result.getStatus().getState());
+                assertEquals(expected[i] != null, result.isFdv1Fallback());
+                if (expected[i] == null) {
+                    assertFalse(result.getFdv1Fallback().isPresent());
+                } else {
+                    assertEquals(expected[i], result.getFdv1Fallback().get().getTtl());
+                }
+            } finally {
+                executor.shutdownNow();
+            }
         }
     }
 
@@ -1067,6 +1121,112 @@ public class PollingSynchronizerImplTest extends BaseTest {
             assertEquals(true, result.isFdv1Fallback());
             assertNotNull(result.getChangeSet());
             assertEquals("test-env-combined", result.getChangeSet().getEnvironmentId());
+
+            synchronizer.close();
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    public void resetThresholdMetIsReportedOnSecondConsecutiveSuccessfulPoll() throws Exception {
+        FDv2Requestor requestor = mockRequestor();
+        SelectorSource selectorSource = mockSelectorSource();
+        ScheduledExecutorService executor = Executors.newScheduledThreadPool(1);
+
+        when(requestor.Poll(any(Selector.class)))
+            .thenReturn(CompletableFuture.completedFuture(makeSuccessResponse()));
+
+        try {
+            PollingSynchronizerImpl synchronizer = new PollingSynchronizerImpl(
+                    requestor,
+                    testLogger,
+                    selectorSource,
+                    executor,
+                    Duration.ofMillis(10)
+            );
+
+            // Read the results of three consecutive successful polls.
+            FDv2SourceResult first = synchronizer.next().get(1, TimeUnit.SECONDS);
+            FDv2SourceResult second = synchronizer.next().get(1, TimeUnit.SECONDS);
+            FDv2SourceResult third = synchronizer.next().get(1, TimeUnit.SECONDS);
+
+            // Only the second successful poll reports that the reset threshold was met.
+            assertFalse(first.isResetThresholdMet());
+            assertTrue(second.isResetThresholdMet());
+            assertFalse(third.isResetThresholdMet());
+
+            synchronizer.close();
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    public void failedPollRestartsResetThresholdCount() throws Exception {
+        FDv2Requestor requestor = mockRequestor();
+        SelectorSource selectorSource = mockSelectorSource();
+        ScheduledExecutorService executor = Executors.newScheduledThreadPool(1);
+
+        when(requestor.Poll(any(Selector.class)))
+            .thenReturn(CompletableFuture.completedFuture(makeSuccessResponse()))
+            .thenReturn(failedFuture(new IOException("network error")))
+            .thenReturn(CompletableFuture.completedFuture(makeSuccessResponse()));
+
+        try {
+            PollingSynchronizerImpl synchronizer = new PollingSynchronizerImpl(
+                    requestor,
+                    testLogger,
+                    selectorSource,
+                    executor,
+                    Duration.ofMillis(10)
+            );
+
+            // Read the results of a successful poll, a failed poll, and two more successful polls.
+            FDv2SourceResult successBeforeFailure = synchronizer.next().get(1, TimeUnit.SECONDS);
+            FDv2SourceResult failure = synchronizer.next().get(1, TimeUnit.SECONDS);
+            FDv2SourceResult firstSuccessAfterFailure = synchronizer.next().get(1, TimeUnit.SECONDS);
+            FDv2SourceResult secondSuccessAfterFailure = synchronizer.next().get(1, TimeUnit.SECONDS);
+
+            // The failure restarts the count, so the threshold is met on the second success after it.
+            assertFalse(successBeforeFailure.isResetThresholdMet());
+            assertEquals(SourceSignal.INTERRUPTED, failure.getStatus().getState());
+            assertFalse(failure.isResetThresholdMet());
+            assertFalse(firstSuccessAfterFailure.isResetThresholdMet());
+            assertTrue(secondSuccessAfterFailure.isResetThresholdMet());
+
+            synchronizer.close();
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
+    public void certificateFailureIsTerminal() throws Exception {
+        FDv2Requestor requestor = mockRequestor();
+        SelectorSource selectorSource = mockSelectorSource();
+        ScheduledExecutorService executor = Executors.newScheduledThreadPool(1);
+
+        IOException certificateFailure = new IOException(
+            "TLS handshake failed",
+            new CertificateException("untrusted certificate"));
+        when(requestor.Poll(any(Selector.class))).thenReturn(failedFuture(certificateFailure));
+
+        try {
+            PollingSynchronizerImpl synchronizer = new PollingSynchronizerImpl(
+                    requestor,
+                    testLogger,
+                    selectorSource,
+                    executor,
+                    Duration.ofMillis(10)
+            );
+
+            // Read the result of a poll that fails certificate validation.
+            FDv2SourceResult result = synchronizer.next().get(1, TimeUnit.SECONDS);
+
+            // A certificate failure is terminal for this synchronizer.
+            assertEquals(SourceResultType.STATUS, result.getResultType());
+            assertEquals(SourceSignal.TERMINAL_ERROR, result.getStatus().getState());
 
             synchronizer.close();
         } finally {

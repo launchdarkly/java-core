@@ -2,6 +2,7 @@ package com.launchdarkly.sdk.server;
 
 import com.launchdarkly.sdk.LDValue;
 import com.launchdarkly.sdk.internal.events.DiagnosticStore;
+import com.launchdarkly.sdk.fdv2.ChangeSetType;
 import com.launchdarkly.sdk.fdv2.Selector;
 import com.launchdarkly.sdk.internal.http.HttpProperties;
 import com.launchdarkly.sdk.fdv2.SourceResultType;
@@ -12,15 +13,20 @@ import com.launchdarkly.sdk.server.interfaces.DataSourceStatusProvider;
 import com.launchdarkly.testhelpers.httptest.Handlers;
 import com.launchdarkly.testhelpers.httptest.HttpServer;
 import com.launchdarkly.testhelpers.httptest.RequestInfo;
+import com.launchdarkly.testhelpers.httptest.ServerTLSConfiguration;
 import com.launchdarkly.testhelpers.tcptest.TcpHandler;
 import com.launchdarkly.testhelpers.tcptest.TcpHandlers;
 import com.launchdarkly.testhelpers.tcptest.TcpServer;
+import org.junit.After;
 import org.junit.Test;
 
 import java.net.URI;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.launchdarkly.sdk.server.ComponentsImpl.toHttpProperties;
@@ -45,6 +51,13 @@ import static org.mockito.Mockito.when;
 
 public class StreamingSynchronizerImplTest extends BaseTest {
 
+    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+
+    @After
+    public void shutDownExecutor() {
+        executor.shutdownNow();
+    }
+
     private SelectorSource mockSelectorSource() {
         SelectorSource source = mock(SelectorSource.class);
         when(source.getSelector()).thenReturn(Selector.EMPTY);
@@ -53,6 +66,30 @@ public class StreamingSynchronizerImplTest extends BaseTest {
 
     private static String makeEvent(String type, String data) {
         return "event: " + type + "\ndata: " + data;
+    }
+
+    @Test
+    public void emptySelectorSendsNoBasis() throws Exception {
+        String intent = makeEvent("server-intent",
+            "{\"payloads\":[{\"id\":\"current\",\"target\":1,\"intentCode\":\"xfer-full\",\"reason\":\"payload-missing\"}]}");
+        String transferred = makeEvent("payload-transferred", "{\"state\":\"current\",\"version\":1}");
+        try (HttpServer server = HttpServer.start(Handlers.all(
+                Handlers.SSE.start(), Handlers.SSE.event(intent), Handlers.SSE.event(transferred),
+                Handlers.SSE.leaveOpen()))) {
+            HttpProperties httpProperties = toHttpProperties(clientContext("sdk-key", baseConfig().build()).getHttp());
+            StreamingSynchronizerImpl synchronizer = new StreamingSynchronizerImpl(
+                httpProperties, server.getUri(), "/stream", testLogger, mockSelectorSource(), executor,
+                null, Duration.ofMillis(100), StreamingSynchronizerImpl.RESET_THRESHOLD, Thread.NORM_PRIORITY, null);
+            try {
+                FDv2SourceResult result = synchronizer.next().get(5, TimeUnit.SECONDS);
+                assertEquals(SourceResultType.CHANGE_SET, result.getResultType());
+                assertEquals(ChangeSetType.Full, result.getChangeSet().getType());
+                assertEquals(Selector.make(1, "current"), result.getChangeSet().getSelector());
+                assertNull(server.getRecorder().requireRequest().getQuery());
+            } finally {
+                synchronizer.close();
+            }
+        }
     }
 
     @Test
@@ -79,8 +116,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -117,8 +156,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -147,8 +188,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -178,8 +221,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                 "/stream",
                 testLogger,
                 selectorSource,
+                executor,
                     null,
                 Duration.ofMillis(100),
+                StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
         );
@@ -213,8 +258,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -246,8 +293,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -288,8 +337,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -302,6 +353,52 @@ public class StreamingSynchronizerImplTest extends BaseTest {
 
             // Shutdown after receiving event should still work
             synchronizer.close();
+        }
+    }
+
+    @Test
+    public void goodbyeFallbackTTL() throws Exception {
+        String[] fields = {"", ",\"protocolFallbackTTL\":0.05", ",\"protocolFallbackTTL\":\"invalid\"", ",\"protocolFallbackTTL\":null"};
+        Duration[] expected = {null, Duration.ofMillis(50), Duration.ZERO, null};
+        for (int i = 0; i < fields.length; i++) {
+            String event = makeEvent("goodbye", "{\"reason\":\"fallback\"" + fields[i] + "}");
+            try (HttpServer server = HttpServer.start(Handlers.all(
+                    Handlers.SSE.start(), Handlers.SSE.event(event), Handlers.SSE.leaveOpen()));
+                 StreamingSynchronizerImpl synchronizer = new StreamingSynchronizerImpl(
+                         toHttpProperties(clientContext("sdk-key", baseConfig().build()).getHttp()),
+                         server.getUri(), "/stream", testLogger, mockSelectorSource(), executor, null,
+                         Duration.ofMillis(100), StreamingSynchronizerImpl.RESET_THRESHOLD, Thread.NORM_PRIORITY, null)) {
+                FDv2SourceResult result = synchronizer.next().get(5, TimeUnit.SECONDS);
+                assertEquals(SourceSignal.GOODBYE, result.getStatus().getState());
+                assertEquals(expected[i] != null, result.isFdv1Fallback());
+                if (expected[i] == null) {
+                    assertFalse(result.getFdv1Fallback().isPresent());
+                } else {
+                    assertEquals(expected[i], result.getFdv1Fallback().get().getTtl());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void headerFallbackTTL() throws Exception {
+        String[] values = {"30", "invalid", "1.5"};
+        Duration[] expected = {Duration.ofSeconds(30), null, null};
+        for (int i = 0; i < values.length; i++) {
+            try (HttpServer server = HttpServer.start(Handlers.all(
+                    Handlers.header("x-ld-fd-fallback", "true"),
+                    Handlers.header("x-ld-fd-fallback-ttl", values[i]),
+                    Handlers.SSE.start(),
+                    Handlers.SSE.event(makeEvent("goodbye", "{\"reason\":\"fallback\"}")),
+                    Handlers.SSE.leaveOpen()));
+                 StreamingSynchronizerImpl synchronizer = new StreamingSynchronizerImpl(
+                         toHttpProperties(clientContext("sdk-key", baseConfig().build()).getHttp()),
+                         server.getUri(), "/stream", testLogger, mockSelectorSource(), executor, null,
+                         Duration.ofMillis(100), StreamingSynchronizerImpl.RESET_THRESHOLD, Thread.NORM_PRIORITY, null)) {
+                FDv2SourceResult result = synchronizer.next().get(5, TimeUnit.SECONDS);
+                assertTrue(result.isFdv1Fallback());
+                assertEquals(expected[i], result.getFdv1Fallback().get().getTtl());
+            }
         }
     }
 
@@ -332,8 +429,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -394,8 +493,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                         "/stream",
                         testLogger,
                         mockSelectorSource(),
+                        executor,
                         null,
                         Duration.ofMillis(100),
+                        StreamingSynchronizerImpl.RESET_THRESHOLD,
                         Thread.NORM_PRIORITY,
                         null
                 );
@@ -435,8 +536,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -475,8 +578,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -531,8 +636,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -593,8 +700,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -633,8 +742,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -675,8 +786,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -710,8 +823,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -748,8 +863,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -785,8 +902,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     "myFilter",
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -828,8 +947,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     "testFilter",
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -869,8 +990,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     "",
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -910,8 +1033,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -952,8 +1077,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -989,8 +1116,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -1021,8 +1150,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -1060,8 +1191,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -1100,8 +1233,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -1139,8 +1274,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -1179,8 +1316,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -1221,8 +1360,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     diagnosticStore
             );
@@ -1273,8 +1414,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     diagnosticStore
             );
@@ -1341,8 +1484,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     diagnosticStore
             );
@@ -1394,8 +1539,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null  // null diagnosticStore
             );
@@ -1451,8 +1598,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     diagnosticStore
             );
@@ -1524,8 +1673,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     diagnosticStore
             );
@@ -1579,8 +1730,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     diagnosticStore
             );
@@ -1657,8 +1810,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     diagnosticStore
             );
@@ -1733,8 +1888,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     diagnosticStore
             );
@@ -1808,8 +1965,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     diagnosticStore
             );
@@ -1881,8 +2040,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(200),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -1939,8 +2100,10 @@ public class StreamingSynchronizerImplTest extends BaseTest {
                     "/stream",
                     testLogger,
                     selectorSource,
+                    executor,
                     null,
                     Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
                     Thread.NORM_PRIORITY,
                     null
             );
@@ -1958,6 +2121,214 @@ public class StreamingSynchronizerImplTest extends BaseTest {
             // Wait longer than the longest possible reconnect delay
             Thread.sleep(1000);
             assertEquals(2, server.getRecorder().count());
+        }
+    }
+
+    @Test
+    public void resetThresholdMetIsReportedAfterStreamStaysHealthy() throws Exception {
+        String serverIntent = makeEvent("server-intent", "{\"payloads\":[{\"id\":\"payload-1\",\"target\":100,\"intentCode\":\"xfer-full\",\"reason\":\"payload-missing\"}]}");
+        String payloadTransferred = makeEvent("payload-transferred", "{\"state\":\"(p:payload-1:100)\",\"version\":100}");
+
+        try (HttpServer server = HttpServer.start(Handlers.all(
+                Handlers.SSE.start(),
+                Handlers.SSE.event(serverIntent),
+                Handlers.SSE.event(payloadTransferred),
+                Handlers.SSE.leaveOpen()))) {
+
+            HttpProperties httpProperties = toHttpProperties(clientContext("sdk-key", baseConfig().build()).getHttp());
+
+            StreamingSynchronizerImpl synchronizer = new StreamingSynchronizerImpl(
+                    httpProperties,
+                    server.getUri(),
+                    "/stream",
+                    testLogger,
+                    mockSelectorSource(),
+                    executor,
+                    null,
+                    Duration.ofMillis(100),
+                    Duration.ofMillis(100),
+                    Thread.NORM_PRIORITY,
+                    null
+            );
+
+            // Read the first valid result, then the result that follows while the stream stays open.
+            FDv2SourceResult changeSet = synchronizer.next().get(5, TimeUnit.SECONDS);
+            FDv2SourceResult reset = synchronizer.next().get(5, TimeUnit.SECONDS);
+
+            // After the stream stays healthy for the threshold, it reports that the reset threshold was met, with no changes.
+            assertFalse(changeSet.isResetThresholdMet());
+            assertEquals(SourceResultType.CHANGE_SET, reset.getResultType());
+            assertEquals(ChangeSetType.None, reset.getChangeSet().getType());
+            assertTrue(reset.isResetThresholdMet());
+
+            synchronizer.close();
+        }
+    }
+
+    @Test
+    public void streamFailureCancelsPendingResetThresholdReport() throws Exception {
+        String serverIntent = makeEvent("server-intent", "{\"payloads\":[{\"id\":\"payload-1\",\"target\":100,\"intentCode\":\"xfer-full\",\"reason\":\"payload-missing\"}]}");
+        String payloadTransferred = makeEvent("payload-transferred", "{\"state\":\"(p:payload-1:100)\",\"version\":100}");
+
+        try (HttpServer server = HttpServer.start(Handlers.sequential(
+                Handlers.all(
+                        Handlers.SSE.start(),
+                        Handlers.SSE.event(serverIntent),
+                        Handlers.SSE.event(payloadTransferred)),
+                Handlers.all(
+                        Handlers.SSE.start(),
+                        Handlers.SSE.event(serverIntent),
+                        Handlers.SSE.event(payloadTransferred),
+                        Handlers.SSE.leaveOpen())))) {
+
+            HttpProperties httpProperties = toHttpProperties(clientContext("sdk-key", baseConfig().build()).getHttp());
+
+            // The reconnect delay is longer than the reset threshold, so a reset from the first stream
+            // would arrive before the second stream connects.
+            StreamingSynchronizerImpl synchronizer = new StreamingSynchronizerImpl(
+                    httpProperties,
+                    server.getUri(),
+                    "/stream",
+                    testLogger,
+                    mockSelectorSource(),
+                    executor,
+                    null,
+                    Duration.ofSeconds(2),
+                    Duration.ofMillis(500),
+                    Thread.NORM_PRIORITY,
+                    null
+            );
+
+            // Read the results of a stream that ends after one change set, then of a second stream that stays open.
+            FDv2SourceResult firstStreamChangeSet = synchronizer.next().get(5, TimeUnit.SECONDS);
+            FDv2SourceResult failure = synchronizer.next().get(5, TimeUnit.SECONDS);
+            FDv2SourceResult secondStreamChangeSet = synchronizer.next().get(5, TimeUnit.SECONDS);
+            FDv2SourceResult reset = synchronizer.next().get(5, TimeUnit.SECONDS);
+
+            // The failure cancels the first stream's timer, so the only report follows the second stream's change set.
+            assertEquals(SourceResultType.CHANGE_SET, firstStreamChangeSet.getResultType());
+            assertFalse(firstStreamChangeSet.isResetThresholdMet());
+            assertEquals(SourceSignal.INTERRUPTED, failure.getStatus().getState());
+            assertEquals(SourceResultType.CHANGE_SET, secondStreamChangeSet.getResultType());
+            assertFalse(secondStreamChangeSet.isResetThresholdMet());
+            assertTrue(reset.isResetThresholdMet());
+
+            synchronizer.close();
+        }
+    }
+
+    @Test
+    public void failureThatKeepsStreamOpenCancelsPendingResetThresholdReport() throws Exception {
+        String serverIntent = makeEvent("server-intent", "{\"payloads\":[{\"id\":\"payload-1\",\"target\":100,\"intentCode\":\"xfer-full\",\"reason\":\"payload-missing\"}]}");
+        String payloadTransferred = makeEvent("payload-transferred", "{\"state\":\"(p:payload-1:100)\",\"version\":100}");
+        String unknownEvent = makeEvent("unknown-event-type", "{}");
+
+        // The stream sends a change set and then an event that it reports as a failure, and stays open.
+        try (HttpServer server = HttpServer.start(Handlers.all(
+                Handlers.SSE.start(),
+                Handlers.SSE.event(serverIntent),
+                Handlers.SSE.event(payloadTransferred),
+                Handlers.SSE.event(unknownEvent),
+                Handlers.SSE.leaveOpen()))) {
+
+            HttpProperties httpProperties = toHttpProperties(clientContext("sdk-key", baseConfig().build()).getHttp());
+
+            StreamingSynchronizerImpl synchronizer = new StreamingSynchronizerImpl(
+                    httpProperties,
+                    server.getUri(),
+                    "/stream",
+                    testLogger,
+                    mockSelectorSource(),
+                    executor,
+                    null,
+                    Duration.ofMillis(100),
+                    Duration.ofSeconds(1),
+                    Thread.NORM_PRIORITY,
+                    null
+            );
+
+            // Read the change set and the failure, then wait well past the reset threshold for another result.
+            FDv2SourceResult changeSet = synchronizer.next().get(5, TimeUnit.SECONDS);
+            FDv2SourceResult failure = synchronizer.next().get(5, TimeUnit.SECONDS);
+            CompletableFuture<FDv2SourceResult> afterFailure = synchronizer.next();
+            FDv2SourceResult unexpected = null;
+            try {
+                unexpected = afterFailure.get(2, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                // No result arrived, which is what the test expects.
+            }
+
+            // The failure cancels the timer, so the stream does not report that the reset threshold was met.
+            assertEquals(SourceResultType.CHANGE_SET, changeSet.getResultType());
+            assertEquals(SourceSignal.INTERRUPTED, failure.getStatus().getState());
+            assertNull(unexpected);
+
+            synchronizer.close();
+        }
+    }
+
+    @Test
+    public void certificateFailureIsTerminal() throws Exception {
+        ServerTLSConfiguration untrustedCertificate = ServerTLSConfiguration.makeSelfSignedCertificate();
+
+        try (HttpServer server = HttpServer.startSecure(untrustedCertificate, Handlers.SSE.start())) {
+            HttpProperties httpProperties = toHttpProperties(clientContext("sdk-key", baseConfig().build()).getHttp());
+
+            StreamingSynchronizerImpl synchronizer = new StreamingSynchronizerImpl(
+                    httpProperties,
+                    server.getUri(),
+                    "/stream",
+                    testLogger,
+                    mockSelectorSource(),
+                    executor,
+                    null,
+                    Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
+                    Thread.NORM_PRIORITY,
+                    null
+            );
+
+            // Connect to a server whose certificate the client does not trust.
+            FDv2SourceResult result = synchronizer.next().get(5, TimeUnit.SECONDS);
+
+            // A certificate failure is terminal for this synchronizer.
+            assertEquals(SourceResultType.STATUS, result.getResultType());
+            assertEquals(SourceSignal.TERMINAL_ERROR, result.getStatus().getState());
+
+            synchronizer.close();
+        }
+    }
+
+    @Test
+    public void unexpectedExceptionOnStreamThreadIsTerminal() throws Exception {
+        try (HttpServer server = HttpServer.start(Handlers.SSE.start())) {
+            HttpProperties httpProperties = toHttpProperties(clientContext("sdk-key", baseConfig().build()).getHttp());
+            // The selector source throws when the stream connects, which ends the stream thread.
+            SelectorSource selectorSource = mock(SelectorSource.class);
+            when(selectorSource.getSelector()).thenThrow(new IllegalStateException("unexpected"));
+
+            StreamingSynchronizerImpl synchronizer = new StreamingSynchronizerImpl(
+                    httpProperties,
+                    server.getUri(),
+                    "/stream",
+                    testLogger,
+                    selectorSource,
+                    executor,
+                    null,
+                    Duration.ofMillis(100),
+                    StreamingSynchronizerImpl.RESET_THRESHOLD,
+                    Thread.NORM_PRIORITY,
+                    null
+            );
+
+            // Start the stream.
+            FDv2SourceResult result = synchronizer.next().get(5, TimeUnit.SECONDS);
+
+            // The stream thread cannot recover, so the failure is terminal for this synchronizer.
+            assertEquals(SourceResultType.STATUS, result.getResultType());
+            assertEquals(SourceSignal.TERMINAL_ERROR, result.getStatus().getState());
+
+            synchronizer.close();
         }
     }
 }

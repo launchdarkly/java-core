@@ -1,6 +1,8 @@
 package com.launchdarkly.sdk.server;
 
 import com.launchdarkly.sdk.internal.collections.IterableAsyncQueue;
+import com.launchdarkly.sdk.internal.http.FailureClass;
+import com.launchdarkly.sdk.internal.http.HttpErrors;
 import com.launchdarkly.sdk.fdv2.Selector;
 import com.launchdarkly.sdk.server.datasources.FDv2SourceResult;
 import com.launchdarkly.sdk.server.datasources.Synchronizer;
@@ -86,7 +88,7 @@ class DataSourceSynchronizerAdapter implements Synchronizer {
                                 e.getCause() != null ? e.getCause().toString() : e.toString(),
                                 Instant.now()
                         );
-                        resultQueue.put(FDv2SourceResult.interrupted(errorInfo, false));
+                        resultQueue.put(FDv2SourceResult.interrupted(errorInfo, null));
                     } catch (CancellationException e) {
                         // Start future was canceled (during close) - exit cleanly
                     } catch (InterruptedException e) {
@@ -130,9 +132,14 @@ class DataSourceSynchronizerAdapter implements Synchronizer {
      * This sink doesn't delegate to any other sink - it exists solely to convert FDv1 updates to FDv2 results.
      */
     private static class ConvertingUpdateSink implements DataSourceUpdateSink {
+        // The number of VALID statuses in a row that meet the reset threshold, the same as for a polling synchronizer.
+        private static final int RESET_THRESHOLD_SUCCESSFUL_RESULTS = 2;
+
         private final IterableAsyncQueue<FDv2SourceResult> resultQueue;
         // Only a full data set carries an environment ID; it is retained for subsequent partial updates.
         private volatile String environmentId = null;
+        // The number of VALID statuses the data source has reported since its last failure.
+        private int consecutiveSuccessfulResults = 0;
 
         public ConvertingUpdateSink(IterableAsyncQueue<FDv2SourceResult> resultQueue) {
             this.resultQueue = resultQueue;
@@ -152,7 +159,7 @@ class DataSourceSynchronizerAdapter implements Synchronizer {
                             environmentId,
                             allData.shouldPersist()
                         );
-            resultQueue.put(FDv2SourceResult.changeSet(changeSet, false));
+            resultQueue.put(FDv2SourceResult.changeSet(changeSet, null));
             return true;
         }
 
@@ -174,7 +181,7 @@ class DataSourceSynchronizerAdapter implements Synchronizer {
                             environmentId,
                             true // default to true as this adapter is used for adapting FDv1 data sources which are always persistent
                         );
-            resultQueue.put(FDv2SourceResult.changeSet(changeSet, false));
+            resultQueue.put(FDv2SourceResult.changeSet(changeSet, null));
             return true;
         }
 
@@ -189,16 +196,39 @@ class DataSourceSynchronizerAdapter implements Synchronizer {
             // Convert state changes to FDv2SourceResult status events
             switch (newState) {
                 case INTERRUPTED:
-                    resultQueue.put(FDv2SourceResult.interrupted(newError, false));
+                    consecutiveSuccessfulResults = 0;
+                    if (newError != null
+                        && newError.getKind() == DataSourceStatusProvider.ErrorKind.ERROR_RESPONSE
+                        && HttpErrors.classifyHttpFailure(newError.getStatusCode()) == FailureClass.UNEXPECTED) {
+                        resultQueue.put(FDv2SourceResult.terminalError(newError, null));
+                    } else {
+                        resultQueue.put(FDv2SourceResult.interrupted(newError, null));
+                    }
                     break;
                 case OFF:
+                    consecutiveSuccessfulResults = 0;
                     if (newError != null) {
-                        resultQueue.put(FDv2SourceResult.terminalError(newError, false));
+                        resultQueue.put(FDv2SourceResult.terminalError(newError, null));
+                    } else {
+                        resultQueue.put(FDv2SourceResult.shutdown());
                     }
                     break;
                 case VALID:
+                    consecutiveSuccessfulResults++;
+                    if (consecutiveSuccessfulResults == RESET_THRESHOLD_SUCCESSFUL_RESULTS) {
+                        // Any data that came with this status is already queued, so report the reset with no changes.
+                        ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> noChanges =
+                                new ChangeSet<>(
+                                        ChangeSetType.None,
+                                        Selector.EMPTY,
+                                        Collections.emptyList(),
+                                        environmentId,
+                                        /* shouldPersist= */ true);
+                        resultQueue.put(FDv2SourceResult.changeSet(noChanges, null).withResetThresholdMet());
+                    }
+                    break;
                 case INITIALIZING:
-                    // These states don't map to FDv2SourceResult status events
+                    // This state doesn't map to an FDv2SourceResult status event
                     break;
             }
         }

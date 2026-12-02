@@ -11,6 +11,7 @@ import com.launchdarkly.sdk.server.subsystems.DataStoreTypes.KeyedItems;
 
 import java.io.Closeable;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -71,32 +72,36 @@ public class FDv2SourceResult implements Closeable {
     private final ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet;
     private final Status status;
     private final SourceResultType resultType;
-    private final boolean fdv1Fallback;
+    private final FDv1Fallback fdv1Fallback;
+    private final boolean resetThresholdMet;
     private final Function<Void, Void> completionCallback;
 
     private FDv2SourceResult(
         ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet,
         Status status, SourceResultType resultType,
-        boolean fdv1Fallback,
+        FDv1Fallback fdv1Fallback,
+        boolean resetThresholdMet,
         Function<Void, Void> completionCallback
     ) {
         this.changeSet = changeSet;
         this.status = status;
         this.resultType = resultType;
         this.fdv1Fallback = fdv1Fallback;
+        this.resetThresholdMet = resetThresholdMet;
         this.completionCallback = completionCallback;
     }
 
-    public static FDv2SourceResult interrupted(DataSourceStatusProvider.ErrorInfo errorInfo, boolean fdv1Fallback) {
+    public static FDv2SourceResult interrupted(DataSourceStatusProvider.ErrorInfo errorInfo, FDv1Fallback fdv1Fallback) {
         return interrupted(errorInfo, fdv1Fallback, null);
     }
 
-    public static FDv2SourceResult interrupted(DataSourceStatusProvider.ErrorInfo errorInfo, boolean fdv1Fallback, Function<Void, Void> completionCallback) {
+    public static FDv2SourceResult interrupted(DataSourceStatusProvider.ErrorInfo errorInfo, FDv1Fallback fdv1Fallback, Function<Void, Void> completionCallback) {
         return new FDv2SourceResult(
-            null,
+            /* changeSet= */ null,
             Status.interrupted(errorInfo),
             SourceResultType.STATUS,
             fdv1Fallback,
+            /* resetThresholdMet= */ false,
             completionCallback);
     }
 
@@ -105,48 +110,54 @@ public class FDv2SourceResult implements Closeable {
     }
 
     public static FDv2SourceResult shutdown(Function<Void, Void> completionCallback) {
-        return new FDv2SourceResult(null,
+        return new FDv2SourceResult(
+            /* changeSet= */ null,
             Status.shutdown(),
             SourceResultType.STATUS,
-            false,
+            /* fdv1Fallback= */ null,
+            /* resetThresholdMet= */ false,
             completionCallback);
     }
 
-    public static FDv2SourceResult terminalError(DataSourceStatusProvider.ErrorInfo errorInfo, boolean fdv1Fallback) {
+    public static FDv2SourceResult terminalError(DataSourceStatusProvider.ErrorInfo errorInfo, FDv1Fallback fdv1Fallback) {
         return terminalError(errorInfo, fdv1Fallback, null);
     }
 
-    public static FDv2SourceResult terminalError(DataSourceStatusProvider.ErrorInfo errorInfo, boolean fdv1Fallback, Function<Void, Void> completionCallback) {
-        return new FDv2SourceResult(null,
+    public static FDv2SourceResult terminalError(DataSourceStatusProvider.ErrorInfo errorInfo, FDv1Fallback fdv1Fallback, Function<Void, Void> completionCallback) {
+        return new FDv2SourceResult(
+            /* changeSet= */ null,
             Status.terminalError(errorInfo),
             SourceResultType.STATUS,
             fdv1Fallback,
+            /* resetThresholdMet= */ false,
             completionCallback);
     }
 
-    public static FDv2SourceResult changeSet(ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet, boolean fdv1Fallback) {
+    public static FDv2SourceResult changeSet(ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet, FDv1Fallback fdv1Fallback) {
         return changeSet(changeSet, fdv1Fallback, null);
     }
 
-    public static FDv2SourceResult changeSet(ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet, boolean fdv1Fallback, Function<Void, Void> completionCallback) {
+    public static FDv2SourceResult changeSet(ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet, FDv1Fallback fdv1Fallback, Function<Void, Void> completionCallback) {
         return new FDv2SourceResult(
             changeSet,
-            null,
+            /* status= */ null,
             SourceResultType.CHANGE_SET,
             fdv1Fallback,
+            /* resetThresholdMet= */ false,
             completionCallback);
     }
 
-    public static FDv2SourceResult goodbye(String reason, boolean fdv1Fallback) {
+    public static FDv2SourceResult goodbye(String reason, FDv1Fallback fdv1Fallback) {
         return goodbye(reason, fdv1Fallback, null);
     }
 
-    public static FDv2SourceResult goodbye(String reason, boolean fdv1Fallback, Function<Void, Void> completionCallback) {
+    public static FDv2SourceResult goodbye(String reason, FDv1Fallback fdv1Fallback, Function<Void, Void> completionCallback) {
         return new FDv2SourceResult(
-            null,
+            /* changeSet= */ null,
             Status.goodbye(reason),
             SourceResultType.STATUS,
             fdv1Fallback,
+            /* resetThresholdMet= */ false,
             completionCallback);
     }
 
@@ -162,8 +173,41 @@ public class FDv2SourceResult implements Closeable {
         return changeSet;
     }
 
+    /**
+     * Returns the server directive to fall back to FDv1, if present.
+     *
+     * @return the fallback directive, or an empty Optional if there is no directive
+     */
+    public Optional<FDv1Fallback> getFdv1Fallback() {
+        return Optional.ofNullable(fdv1Fallback);
+    }
+
     public boolean isFdv1Fallback() {
-        return fdv1Fallback;
+        return fdv1Fallback != null;
+    }
+
+    /**
+     * True if the source met its reset threshold at the time of this result.
+     *
+     * @return true if the source met its reset threshold
+     */
+    public boolean isResetThresholdMet() {
+        return resetThresholdMet;
+    }
+
+    /**
+     * Creates a copy of this result that reports that the source met its reset threshold.
+     *
+     * @return a new FDv2SourceResult with {@link #isResetThresholdMet()} set to true
+     */
+    public FDv2SourceResult withResetThresholdMet() {
+        return new FDv2SourceResult(
+            changeSet,
+            status,
+            resultType,
+            fdv1Fallback,
+            /* resetThresholdMet= */ true,
+            completionCallback);
     }
 
     /**
@@ -183,7 +227,13 @@ public class FDv2SourceResult implements Closeable {
             }
             return null;
         };
-        return new FDv2SourceResult(changeSet, status, resultType, fdv1Fallback, combinedCallback);
+        return new FDv2SourceResult(
+            changeSet,
+            status,
+            resultType,
+            fdv1Fallback,
+            resetThresholdMet,
+            combinedCallback);
     }
 
     @Override

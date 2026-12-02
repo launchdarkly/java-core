@@ -2,6 +2,73 @@
 
 All notable changes to the LaunchDarkly Java SDK will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [7.19.2](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.1...launchdarkly-java-server-sdk-7.19.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* Tolerate status updates with no error in the data source outage tracker ([#293](https://github.com/launchdarkly/java-core/issues/293)) ([240fd36](https://github.com/launchdarkly/java-core/commit/240fd362ff15b0d9150af79a934a55853af7d516))
+
+## [7.19.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.0...launchdarkly-java-server-sdk-7.19.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* Drop trackMetric events with a NaN or infinite metric value ([#287](https://github.com/launchdarkly/java-core/issues/287)) ([319a441](https://github.com/launchdarkly/java-core/commit/319a4414d45993a6541388051c41645714b15890))
+
+## [7.19.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.2...launchdarkly-java-server-sdk-7.19.0) (2026-11-20)
+
+
+### Features
+
+* adopt the event-delivery cooldown from java-sdk-internal ([#257](https://github.com/launchdarkly/java-core/issues/257)) ([e21c23b](https://github.com/launchdarkly/java-core/commit/e21c23b902c8696c592821d937bc0d62825cc604))
+
+## [7.18.2](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.1...launchdarkly-java-server-sdk-7.18.2) (2026-11-20)
+
+
+### Bug Fixes
+
+* Clear empty FDv2 selectors in shared protocol handling ([#261](https://github.com/launchdarkly/java-core/issues/261)) ([576b081](https://github.com/launchdarkly/java-core/commit/576b0814c84190b94252cb1b2c82d3a09ce5b8b3))
+* Prevent flags in a persistent store from becoming available to mobile keys ([#275](https://github.com/launchdarkly/java-core/issues/275)) ([32c8676](https://github.com/launchdarkly/java-core/commit/32c86765334397c41b5e37b09c2d3aa82b13dd0f))
+* Treat a null optional property in flag data as omitted ([#268](https://github.com/launchdarkly/java-core/issues/268)) ([3af465d](https://github.com/launchdarkly/java-core/commit/3af465d9ae85b969c927ce8654b96b897400c13e))
+* Update launchdarkly-java-sdk-internal to 1.13.0 ([#272](https://github.com/launchdarkly/java-core/issues/272)) ([9cc5885](https://github.com/launchdarkly/java-core/commit/9cc5885999920d79f16b648ae0ebfb062f56eab7))
+
+## [7.18.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.0...launchdarkly-java-server-sdk-7.18.1) (2026-11-16)
+
+
+### Bug Fixes
+
+* Bump embedded commons-codec to 1.23.0 ([#263](https://github.com/launchdarkly/java-core/issues/263)) ([be5f5c5](https://github.com/launchdarkly/java-core/commit/be5f5c56b8721e093dc4e3fc6ab6c59cc3cb120b))
+
+## [7.18.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.17.5...launchdarkly-java-server-sdk-7.18.0) (2026-11-12)
+
+
+### Features
+
+* Apply RETRY to FDv2 synchronizer orchestration ([#252](https://github.com/launchdarkly/java-core/issues/252)) ([6a4aac5](https://github.com/launchdarkly/java-core/commit/6a4aac5ee5f9c2bed72c3676b05f0c0237a6ad86))
+
+
+### Bug Fixes
+
+* Include the big segments status on evaluation reasons when a flag fails to evaluate ([#258](https://github.com/launchdarkly/java-core/issues/258)) ([ce08ae8](https://github.com/launchdarkly/java-core/commit/ce08ae844539c1fbe66de4545d67df4c5a300589))
+* Make TestData valueForAll return its value when targeting is off ([#251](https://github.com/launchdarkly/java-core/issues/251)) ([db17ab9](https://github.com/launchdarkly/java-core/commit/db17ab99608282e959286897ef81a0e9263849fa))
+* Measure synchronizer deadlines with a monotonic clock ([#253](https://github.com/launchdarkly/java-core/issues/253)) ([3c7da2c](https://github.com/launchdarkly/java-core/commit/3c7da2c12d5ab03292ecfa4ad7a59f87d02de34f))
+
+## [7.17.5](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.17.4...launchdarkly-java-server-sdk-7.17.5) (2026-11-03)
+
+
+### Bug Fixes
+
+* Bump embedded Guava to 33.8.0-jre to address CVE-2026-102554 ([#246](https://github.com/launchdarkly/java-core/issues/246)) ([0d66cfb](https://github.com/launchdarkly/java-core/commit/0d66cfb885957a7aa91d58dbc8a5081fcb94b6db))
+* Deliver the terminal OFF data source status when the client is closed ([#247](https://github.com/launchdarkly/java-core/issues/247)) ([f444bee](https://github.com/launchdarkly/java-core/commit/f444bee54b7c72b74e61b8254a5405e19399f427))
+
+## [7.17.4](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.17.3...launchdarkly-java-server-sdk-7.17.4) (2026-11-02)
+
+
+### Bug Fixes
+
+* Clamp an over-large start wait time instead of overflowing ([#243](https://github.com/launchdarkly/java-core/issues/243)) ([754ee94](https://github.com/launchdarkly/java-core/commit/754ee94deeb5032c3b19de6b6d69783bcd2aca59))
+
 ## [7.17.3](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.17.2...launchdarkly-java-server-sdk-7.17.3) (2026-10-14)
 
 
