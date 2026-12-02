@@ -33,6 +33,12 @@ class FDv2DataSource implements DataSource {
     private static final Duration DEFAULT_RECOVERY_TIMEOUT = Duration.ofMinutes(5);
 
     /**
+     * Default fallback timeout of 10 seconds while no data has been applied. It runs from the start of
+     * each synchronizer.
+     */
+    private static final Duration DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT = Duration.ofSeconds(10);
+
+    /**
      * Default base of the park delay that follows an unexpected failure.
      */
     private static final Duration DEFAULT_PARK_INITIAL_DELAY = Duration.ofMinutes(5);
@@ -61,6 +67,7 @@ class FDv2DataSource implements DataSource {
 
     private final Duration fallbackTimeout;
     private final Duration recoveryTimeout;
+    private final Duration initializationFallbackTimeout;
     private final Duration parkInitialDelay;
     private final Duration parkMaxDelay;
     private final Duration failoverDelay;
@@ -76,6 +83,11 @@ class FDv2DataSource implements DataSource {
     private final LDLogger logger;
 
     private volatile boolean closed = false;
+
+    /**
+     * True after the store accepts data from an initializer or a synchronizer. Only the run thread uses it.
+     */
+    private boolean dataApplied = false;
 
     /**
      * Released when the data source is closed.
@@ -113,10 +125,43 @@ class FDv2DataSource implements DataSource {
                 logger,
                 DEFAULT_FALLBACK_TIMEOUT,
                 DEFAULT_RECOVERY_TIMEOUT,
+                DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT,
                 DEFAULT_PARK_INITIAL_DELAY,
                 DEFAULT_PARK_MAX_DELAY,
                 DEFAULT_FAILOVER_DELAY,
                 DEFAULT_FDV1_FALLBACK_TTL);
+    }
+
+    /**
+     * Creates a data source with the given timeouts and delays, and the default initialization fallback timeout.
+     * Tests use this constructor to shorten them.
+     */
+    public FDv2DataSource(
+            ImmutableList<DataSourceFactory<Initializer>> initializers,
+            ImmutableList<DataSourceFactory<Synchronizer>> synchronizers,
+            DataSourceFactory<Synchronizer> fdv1DataSourceFactory,
+            DataSourceUpdateSinkV2 dataSourceUpdates,
+            int threadPriority,
+            LDLogger logger,
+            Duration fallbackTimeout,
+            Duration recoveryTimeout,
+            Duration parkInitialDelay,
+            Duration parkMaxDelay,
+            Duration failoverDelay,
+            Duration defaultFDv1FallbackTTL) {
+        this(initializers,
+                synchronizers,
+                fdv1DataSourceFactory,
+                dataSourceUpdates,
+                threadPriority,
+                logger,
+                fallbackTimeout,
+                recoveryTimeout,
+                DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT,
+                parkInitialDelay,
+                parkMaxDelay,
+                failoverDelay,
+                defaultFDv1FallbackTTL);
     }
 
     /**
@@ -131,6 +176,7 @@ class FDv2DataSource implements DataSource {
             LDLogger logger,
             Duration fallbackTimeout,
             Duration recoveryTimeout,
+            Duration initializationFallbackTimeout,
             Duration parkInitialDelay,
             Duration parkMaxDelay,
             Duration failoverDelay,
@@ -159,6 +205,7 @@ class FDv2DataSource implements DataSource {
         this.logger = logger;
         this.fallbackTimeout = fallbackTimeout;
         this.recoveryTimeout = recoveryTimeout;
+        this.initializationFallbackTimeout = initializationFallbackTimeout;
         this.parkInitialDelay = parkInitialDelay;
         this.parkMaxDelay = parkMaxDelay;
         this.failoverDelay = failoverDelay;
@@ -233,7 +280,9 @@ class FDv2DataSource implements DataSource {
                     DataSourceStatusProvider.ErrorInfo fallbackErrorInfo = null;
                     switch (result.getResultType()) {
                         case CHANGE_SET:
-                            dataSourceUpdates.apply(result.getChangeSet());
+                            if (dataSourceUpdates.apply(result.getChangeSet())) {
+                                dataApplied = true;
+                            }
                             anyDataReceived = true;
                             logger.info("Initialized via '{}'.", initializerName);
                             if (!result.getChangeSet().getSelector().isEmpty()) {
@@ -357,7 +406,10 @@ class FDv2DataSource implements DataSource {
                     boolean canFallBack = sourceManager.getAvailableSynchronizerCount() > 1;
                     boolean canRecover = sourceManager.getAvailableSynchronizerCount() > 1 && !sourceManager.isPrimeSynchronizer();
                     MonotonicTime recoveryTime = canRecover ? MonotonicTime.now().plus(recoveryTimeout) : null;
-                    MonotonicTime fallbackTime = null;
+                    // Until the store accepts data, a synchronizer that sends nothing falls back after the
+                    // initialization fallback timeout. A silent synchronizer can report no status for a long time.
+                    MonotonicTime fallbackTime = canFallBack && !dataApplied
+                            ? MonotonicTime.now().plus(initializationFallbackTimeout) : null;
                     // True once the loop has seen the deadline pass.
                     boolean recoveryMet = false;
                     boolean fallbackMet = false;
@@ -393,7 +445,9 @@ class FDv2DataSource implements DataSource {
                                         // The synchronizer is healthy, so it no longer needs to fall back.
                                         fallbackTime = null;
                                         fallbackMet = false;
-                                        dataSourceUpdates.apply(result.getChangeSet());
+                                        if (dataSourceUpdates.apply(result.getChangeSet())) {
+                                            dataApplied = true;
+                                        }
                                         dataSourceUpdates.updateStatus(DataSourceStatusProvider.State.VALID, null);
                                         // This could have been completed by any data source. But if it has not been completed before
                                         // now, then we complete it.
@@ -406,9 +460,11 @@ class FDv2DataSource implements DataSource {
                                                 maybeLogSynchronizerStatusChange(
                                                         synchronizer.name(),
                                                         status.getState());
-                                                // The fallback timeout runs from the first interruption.
-                                                if (canFallBack && fallbackTime == null) {
-                                                    fallbackTime = MonotonicTime.now().plus(fallbackTimeout);
+                                                // The fallback timeout runs from the first interruption. If the
+                                                // initialization fallback time is earlier, it stays.
+                                                if (canFallBack) {
+                                                    fallbackTime = earliest(fallbackTime,
+                                                            MonotonicTime.now().plus(fallbackTimeout));
                                                 }
                                                 dataSourceUpdates.updateStatus(
                                                         DataSourceStatusProvider.State.INTERRUPTED,

@@ -1,6 +1,3 @@
-streaming/fdv2/recoverable fallback to secondary synchronizer
-streaming/fdv2/recoverable fallback with recovery
-streaming/fdv2/permanent fallback with recovery
 persistent data store/consul/collection cardinality
 persistent data store/consul/store mode read - no data source
 persistent data store/consul/store mode read-write - no data source
