@@ -44,6 +44,8 @@ public interface EventSummarizerInterface {
    * Override-affected evaluations are counted separately from other evaluations of the same flag,
    * version, and variation, so the marker takes part in the counter key. An implementation that
    * does not override this method counts every evaluation as one that no override affected.
+   * If the method without the marker calls this method, the implementation must also override
+   * this method. If it does not, the two methods call each other and do not stop.
    *
    * @param timestamp        the millisecond timestamp
    * @param flagKey          the flag key
