@@ -14,7 +14,6 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.WatchEvent;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
@@ -73,13 +72,6 @@ public class FileDataWatcherTest {
     } catch (IOException | UnsupportedOperationException | SecurityException e) {
       assumeTrue("symbolic links are not available: " + e, false);
     }
-  }
-
-  // Points a link at a new target in one operation, as a ConfigMap update swaps its ..data link.
-  private static void swapLink(Path link, Path newTarget) throws IOException {
-    Path temporary = link.resolveSibling(link.getFileName() + "_tmp");
-    Files.createSymbolicLink(temporary, newTarget);
-    Files.move(temporary, link, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
   }
 
   private static void deleteTree(Path directory) throws IOException {
@@ -217,7 +209,7 @@ public class FileDataWatcherTest {
 
         Path v2 = Files.createDirectory(mount.resolve("..v2"));
         Files.write(v2.resolve("a.json"), "{\"flagValues\":{}}".getBytes());
-        swapLink(mount.resolve("..data"), v2.getFileName());
+        LinkSwaps.swap(mount.resolve("..data"), v2.getFileName());
         deleteTree(v1);
         awaitAtLeast(changes, 2);
         Thread.sleep(QUIET_MILLIS);
@@ -273,7 +265,7 @@ public class FileDataWatcherTest {
         awaitAtLeast(changes, 1);
         Thread.sleep(QUIET_MILLIS);
 
-        swapLink(file, second.resolve("a.json"));
+        LinkSwaps.swap(file, second.resolve("a.json"));
         awaitAtLeast(changes, 2);
         Thread.sleep(QUIET_MILLIS);
         int afterSwap = changes.get();
@@ -310,7 +302,7 @@ public class FileDataWatcherTest {
         WatchKey firstKey = keys.get(first.toRealPath());
         assertTrue(firstKey.isValid());
 
-        swapLink(file, second.resolve("a.json"));
+        LinkSwaps.swap(file, second.resolve("a.json"));
         awaitAtLeast(changes, 2);
 
         // The first directory holds no target now, so its watch is cancelled. The second one is watched.
@@ -342,12 +334,12 @@ public class FileDataWatcherTest {
         Thread.sleep(QUIET_MILLIS);
 
         // Pointing the link away from that directory must not cancel the watch on the configured directory.
-        swapLink(file, other.resolve("c.json"));
+        LinkSwaps.swap(file, other.resolve("c.json"));
         awaitAtLeast(changes, 2);
         Thread.sleep(QUIET_MILLIS);
         int afterSwap = changes.get();
 
-        swapLink(file, other.resolve("d.json"));
+        LinkSwaps.swap(file, other.resolve("d.json"));
         awaitAtLeast(changes, afterSwap + 1);
       }
     }
@@ -654,7 +646,7 @@ public class FileDataWatcherTest {
         Thread.sleep(QUIET_MILLIS);
 
         // The configured directory is still watched, so pointing the link at another file is reported.
-        swapLink(file, data.resolve("b.json"));
+        LinkSwaps.swap(file, data.resolve("b.json"));
         awaitAtLeast(changes, 2);
       }
     }
