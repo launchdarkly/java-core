@@ -108,8 +108,7 @@ class FileDataSourceBase {
      * where the cause may be null.
      */
     private String getErrorDescription(FileDataException e) {
-        // FileDataException.getDescription() has a bug where it calls getCause().toString()
-        // without null checking. We work around this by building our own description.
+        // Unlike FileDataException.getDescription(), this leaves out the source.
         StringBuilder s = new StringBuilder();
         if (e.getMessage() != null) {
             s.append(e.getMessage());
