@@ -133,6 +133,18 @@ public class EventSummarizerTest extends BaseTest {
   }
 
   @Test
+  public void restoredSummaryKeepsOverrideAffectedCounts() {
+    EventSummarizer es = new EventSummarizer();
+    es.summarizeEvent(1000, "key1", 11, 1, LDValue.of("v"), LDValue.of("d"), context, true);
+
+    es.restoreTo(es.getSummaryAndReset());
+    es.summarizeEvent(1500, "key1", 11, 1, LDValue.of("v"), LDValue.of("d"), context, true);
+
+    FlagInfo flag = es.getSummaryAndReset().counters.get("key1");
+    assertEquals(2, flag.overrideAffectedVersionsAndVariationsIfAny().get(11).get(1).count);
+  }
+
+  @Test
   public void flagInfoEqualityIncludesOverrideAffectedCounters() {
     SimpleIntKeyedMap<SimpleIntKeyedMap<CounterValue>> plain = new SimpleIntKeyedMap<SimpleIntKeyedMap<CounterValue>>()
         .put(1, new SimpleIntKeyedMap<CounterValue>().put(0, new CounterValue(1, LDValue.of("a"))));

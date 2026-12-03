@@ -431,6 +431,16 @@ public class DefaultEventProcessorOutputTest extends BaseEventTest {
     Assert.assertFalse(featureEvent(user, FLAG_KEY).build().isOverrideAffected());
   }
 
+  @Test
+  public void constructorsWithoutTheMarkerMakeEventsThatNoOverrideAffected() {
+    Event.FeatureRequest withDefaultSampling = new Event.FeatureRequest(1000, FLAG_KEY, user, FLAG_VERSION, 1,
+        LDValue.of("value"), LDValue.of("default"), null, null, true, null, false);
+    Event.FeatureRequest withSampling = new Event.FeatureRequest(1000, FLAG_KEY, user, FLAG_VERSION, 1,
+        LDValue.of("value"), LDValue.of("default"), null, null, true, null, false, 1, false);
+    Assert.assertFalse(withDefaultSampling.isOverrideAffected());
+    Assert.assertFalse(withSampling.isOverrideAffected());
+  }
+
   @SuppressWarnings("unchecked")
   @Test
   public void nonTrackedEventsAreSummarized() throws Exception {

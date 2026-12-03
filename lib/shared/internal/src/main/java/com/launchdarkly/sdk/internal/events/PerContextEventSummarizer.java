@@ -26,6 +26,21 @@ public final class PerContextEventSummarizer implements EventSummarizerInterface
     this.summarizersByContext = new HashMap<>();
   }
 
+  // The interface keeps this method so that existing implementations do not break. This class
+  // counts the evaluation as one that no override affected.
+  @Override
+  public void summarizeEvent(
+    long timestamp,
+    String flagKey,
+    int flagVersion,
+    int variation,
+    LDValue value,
+    LDValue defaultValue,
+    LDContext context
+  ) {
+    summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context, false);
+  }
+
   /**
    * Adds information about an evaluation to the appropriate context's summarizer.
    *
