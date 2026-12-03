@@ -27,7 +27,6 @@ import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -469,8 +468,8 @@ public class FileOverrideSourceTest {
   }
 
   // Lays out a mounted Kubernetes ConfigMap, whose file is a link through ..data to a versioned
-  // directory, and updates it the way the kubelet does: a new directory, a swap of ..data to it in
-  // one operation, and the removal of the old directory.
+  // directory, and updates it the way the kubelet does: a new directory, a swap of ..data to it,
+  // and the removal of the old directory.
   private void picksUpAConfigMapUpdate(ChangeDetection mode) throws Exception {
     try (TempDir dir = TempDir.create()) {
       Path mount = dir.getPath();
@@ -492,8 +491,7 @@ public class FileOverrideSourceTest {
 
       Path v2 = Files.createDirectory(mount.resolve("..v2"));
       Files.write(v2.resolve("overrides.json"), docWith("flag", "second").getBytes());
-      Path swap = Files.createSymbolicLink(mount.resolve("..data_tmp"), v2.getFileName());
-      Files.move(swap, mount.resolve("..data"), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      LinkSwaps.swap(mount.resolve("..data"), v2.getFileName());
       Files.delete(v1.resolve("overrides.json"));
       Files.delete(v1);
       assertEquals("second", flagValue(sink.await(), "flag"));
