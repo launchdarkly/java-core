@@ -4,6 +4,7 @@ import com.launchdarkly.sdk.ContextBuilder;
 import com.launchdarkly.sdk.LDContext;
 import com.launchdarkly.sdk.LDValue;
 import com.launchdarkly.sdk.internal.events.EventSummarizer.EventSummary;
+import com.launchdarkly.sdk.internal.events.EventSummarizer.FlagInfo;
 
 import org.junit.Test;
 
@@ -372,6 +373,36 @@ public class PerContextEventSummarizerTest {
     // Timestamps should span from first to last
     assertEquals(1000, finalSummary.startDate);
     assertEquals(1500, finalSummary.endDate);
+  }
+
+  @Test
+  public void overrideAffectedEvaluationsAreCountedSeparatelyForOneContext() {
+    PerContextEventSummarizer mcs = new PerContextEventSummarizer();
+
+    // Same flag, version, variation, and value. Only the marker differs.
+    mcs.summarizeEvent(1000, "flag1", 11, 1, LDValue.of("value1"), LDValue.of("default1"), context1, false);
+    mcs.summarizeEvent(1001, "flag1", 11, 1, LDValue.of("value1"), LDValue.of("default1"), context1, true);
+    mcs.summarizeEvent(1002, "flag1", 11, 1, LDValue.of("value1"), LDValue.of("default1"), context1, true);
+
+    List<EventSummary> summaries = mcs.getSummariesAndReset();
+    assertEquals(1, summaries.size());
+    FlagInfo flag = summaries.get(0).counters.get("flag1");
+    assertEquals(1, flag.versionsAndVariations.get(11).get(1).count);
+    assertEquals(2, flag.overrideAffectedVersionsAndVariationsIfAny().get(11).get(1).count);
+  }
+
+  @Test
+  public void restoreToKeepsSummaryWithOnlyOverrideAffectedCounters() {
+    PerContextEventSummarizer mcs = new PerContextEventSummarizer();
+    mcs.summarizeEvent(1000, "flag1", 11, 1, LDValue.of("value1"), LDValue.of("default1"), context1, true);
+
+    mcs.restoreTo(mcs.getSummariesAndReset());
+
+    List<EventSummary> restored = mcs.getSummariesAndReset();
+    assertEquals(1, restored.size());
+    FlagInfo flag = restored.get(0).counters.get("flag1");
+    assertNull(flag.versionsAndVariations.get(11));
+    assertEquals(1, flag.overrideAffectedVersionsAndVariationsIfAny().get(11).get(1).count);
   }
 
   private EventSummary findSummaryByContext(List<EventSummary> summaries, LDContext context) {
