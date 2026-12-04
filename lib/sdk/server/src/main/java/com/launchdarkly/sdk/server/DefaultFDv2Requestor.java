@@ -123,7 +123,14 @@ public class DefaultFDv2Requestor implements FDv2Requestor, Closeable {
                             return;
                         }
 
-                        // Update ETag cache
+                        // The documentation indicates that the body will not be null for a response passed to the
+                        // onResponse callback.
+                        String responseBody = Objects.requireNonNull(response.body()).string();
+                        logger.debug("Received FDv2 polling response");
+
+                        List<FDv2Event> events = FDv2Event.parseEventsArray(responseBody);
+
+                        // Only update the ETag cache after the payload has been parsed.
                         String newEtag = response.header("ETag");
                         synchronized (etags) {
                             if (newEtag != null) {
@@ -132,13 +139,6 @@ public class DefaultFDv2Requestor implements FDv2Requestor, Closeable {
                                 etags.remove(finalRequestUri);
                             }
                         }
-
-                        // The documentation indicates that the body will not be null for a response passed to the
-                        // onResponse callback.
-                        String responseBody = Objects.requireNonNull(response.body()).string();
-                        logger.debug("Received FDv2 polling response");
-
-                        List<FDv2Event> events = FDv2Event.parseEventsArray(responseBody);
 
                         // Create and return the response
                         FDv2PayloadResponse pollingResponse = FDv2PayloadResponse.success(events, response.headers(), response.code());
