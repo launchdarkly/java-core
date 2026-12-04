@@ -23,6 +23,8 @@ public final class AggregatedEventSummarizer implements EventSummarizerInterface
     this.summarizer = new EventSummarizer();
   }
 
+  // The interface keeps this method so that existing implementations do not break. This class
+  // counts the evaluation as one that no override affected.
   @Override
   public void summarizeEvent(
     long timestamp,
@@ -33,7 +35,22 @@ public final class AggregatedEventSummarizer implements EventSummarizerInterface
     LDValue defaultValue,
     LDContext context
   ) {
-    summarizer.summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context);
+    summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context, false);
+  }
+
+  @Override
+  public void summarizeEvent(
+    long timestamp,
+    String flagKey,
+    int flagVersion,
+    int variation,
+    LDValue value,
+    LDValue defaultValue,
+    LDContext context,
+    boolean overrideAffected
+  ) {
+    summarizer.summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context,
+        overrideAffected);
   }
 
   @Override

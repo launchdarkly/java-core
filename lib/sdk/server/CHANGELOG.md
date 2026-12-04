@@ -2,6 +2,21 @@
 
 All notable changes to the LaunchDarkly Java SDK will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [7.20.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.2...launchdarkly-java-server-sdk-7.20.0) (2026-12-03)
+
+
+### Features
+
+* Add experimental support for file-based flag overrides ([5b3d8ea](https://github.com/launchdarkly/java-core/commit/5b3d8ea45f97356695cd9d7b4a62dcd1485b7e9b))
+
+
+### Bug Fixes
+
+* Keep flag file content out of the file data source's parse error messages ([5b3d8ea](https://github.com/launchdarkly/java-core/commit/5b3d8ea45f97356695cd9d7b4a62dcd1485b7e9b))
+* Prevent YAML flag files that are parsed at the same time from returning each other's data ([5b3d8ea](https://github.com/launchdarkly/java-core/commit/5b3d8ea45f97356695cd9d7b4a62dcd1485b7e9b))
+* Report a YAML flag file value that does not match its explicit tag as invalid data instead of an unexpected exception ([5b3d8ea](https://github.com/launchdarkly/java-core/commit/5b3d8ea45f97356695cd9d7b4a62dcd1485b7e9b))
+* Use the server's FDv1 fallback TTL from the header and goodbye ([#278](https://github.com/launchdarkly/java-core/issues/278)) ([e279d61](https://github.com/launchdarkly/java-core/commit/e279d61139e90e19b5b199916558ab776d5e47a5))
+
 ## [7.19.2](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.1...launchdarkly-java-server-sdk-7.19.2) (2026-12-01)
 
 

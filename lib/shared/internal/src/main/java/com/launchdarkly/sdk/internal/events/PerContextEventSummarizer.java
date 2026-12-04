@@ -26,17 +26,8 @@ public final class PerContextEventSummarizer implements EventSummarizerInterface
     this.summarizersByContext = new HashMap<>();
   }
 
-  /**
-   * Adds information about an evaluation to the appropriate context's summarizer.
-   *
-   * @param timestamp    the millisecond timestamp
-   * @param flagKey      the flag key
-   * @param flagVersion  the flag version, or -1 if the flag is unknown
-   * @param variation    the result variation, or -1 if none
-   * @param value        the result value
-   * @param defaultValue the application default value
-   * @param context      the evaluation context
-   */
+  // The interface keeps this method so that existing implementations do not break. This class
+  // counts the evaluation as one that no override affected.
   @Override
   public void summarizeEvent(
     long timestamp,
@@ -47,6 +38,32 @@ public final class PerContextEventSummarizer implements EventSummarizerInterface
     LDValue defaultValue,
     LDContext context
   ) {
+    summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context, false);
+  }
+
+  /**
+   * Adds information about an evaluation to the appropriate context's summarizer.
+   *
+   * @param timestamp    the millisecond timestamp
+   * @param flagKey      the flag key
+   * @param flagVersion  the flag version, or -1 if the flag is unknown
+   * @param variation    the result variation, or -1 if none
+   * @param value        the result value
+   * @param defaultValue the application default value
+   * @param context      the evaluation context
+   * @param overrideAffected true if an override affected the evaluation
+   */
+  @Override
+  public void summarizeEvent(
+    long timestamp,
+    String flagKey,
+    int flagVersion,
+    int variation,
+    LDValue value,
+    LDValue defaultValue,
+    LDContext context,
+    boolean overrideAffected
+  ) {
     // Not computeIfAbsent: Android below API 24 has neither it nor java.util.function.
     EventSummarizer summarizer = summarizersByContext.get(context);
     if (summarizer == null) {
@@ -55,7 +72,8 @@ public final class PerContextEventSummarizer implements EventSummarizerInterface
     }
 
     // Delegate to the per-context summarizer
-    summarizer.summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context);
+    summarizer.summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context,
+        overrideAffected);
   }
 
   /**

@@ -202,6 +202,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -255,6 +256,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -309,6 +311,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -359,6 +362,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -406,6 +410,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -451,6 +456,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -491,6 +497,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -530,6 +537,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -556,6 +564,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -600,6 +609,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -649,6 +659,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // Use short timeouts for testing
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(1),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(2),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -707,6 +718,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(1),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(2),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -737,8 +749,8 @@ public class FDv2DataSourceTest extends BaseTest {
             DataSourceUpdateSinkV2 sink) {
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, testLogger,
             /* fallbackTimeout= */ Duration.ofMinutes(2),
-            /* recoveryTimeout= */ Duration.ofMinutes(5),
             /* initializationFallbackTimeout= */ Duration.ofMillis(100),
+            /* recoveryTimeout= */ Duration.ofMinutes(5),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
             /* failoverDelay= */ Duration.ofMillis(10),
@@ -883,8 +895,8 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(1),
-            /* recoveryTimeout= */ Duration.ofMinutes(5),
             /* initializationFallbackTimeout= */ Duration.ofMillis(100),
+            /* recoveryTimeout= */ Duration.ofMinutes(5),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
             /* failoverDelay= */ Duration.ofMillis(10),
@@ -924,8 +936,8 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(1),
-            /* recoveryTimeout= */ Duration.ofMinutes(5),
             /* initializationFallbackTimeout= */ Duration.ofMillis(100),
+            /* recoveryTimeout= */ Duration.ofMinutes(5),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
             /* failoverDelay= */ Duration.ofMillis(10),
@@ -980,6 +992,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1037,6 +1050,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1071,6 +1085,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, testLogger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1114,6 +1129,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1148,6 +1164,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1185,6 +1202,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(10),
@@ -1227,6 +1245,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofMillis(10),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1270,6 +1289,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The primary synchronizer is parked for 25-50ms. The fallback and recovery timeouts are too long to matter.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(50),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1317,6 +1337,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The fallback condition is met after 10ms, and the primary synchronizer unparks after 50-100ms.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofMillis(10),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1355,6 +1376,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The fallback condition is met after 10ms, and the primary synchronizer unparks after 80-160ms.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofMillis(10),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(160),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1406,6 +1428,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The recovery condition is met after 50ms, and the primary synchronizer unparks after 100-200ms.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofMillis(50),
             /* parkInitialDelay= */ Duration.ofMillis(200),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1442,6 +1465,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The fallback timeout is 100ms.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofMillis(100),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1485,6 +1509,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The synchronizer is parked for 50-100ms.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1524,6 +1549,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The synchronizer is parked for much longer than the test.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1569,6 +1595,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -1628,6 +1655,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1679,6 +1707,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1711,6 +1740,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1756,6 +1786,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1784,6 +1815,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1813,6 +1845,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1846,6 +1879,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1886,6 +1920,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1927,6 +1962,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1964,6 +2000,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -1999,6 +2036,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2033,6 +2071,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2070,6 +2109,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2105,6 +2145,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2132,6 +2173,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2159,6 +2201,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2195,6 +2238,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2225,6 +2269,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2256,6 +2301,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2301,6 +2347,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2363,6 +2410,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2399,6 +2447,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2442,6 +2491,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2484,6 +2534,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2522,6 +2573,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2565,6 +2617,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2602,6 +2655,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2639,6 +2693,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2705,6 +2760,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2751,6 +2807,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // Short recovery timeout
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(1),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(2),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2796,6 +2853,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // Short fallback timeout
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(1),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2809,6 +2867,89 @@ public class FDv2DataSourceTest extends BaseTest {
         // Wait for the second synchronizer to be called after fallback timeout
         Boolean secondCalled = secondCalledQueue.poll(3, TimeUnit.SECONDS);
         assertNotNull("Second synchronizer should be called after fallback", secondCalled);
+    }
+
+    @Test
+    public void fallbackMovesToNextSynchronizerWhenNoDataArrivesBeforeInitializationTimeout() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+
+        ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers = ImmutableList.of();
+
+        // First: sends nothing
+        BlockingQueue<FDv2SourceResult> firstSyncResults = new LinkedBlockingQueue<>();
+
+        // Second: works
+        BlockingQueue<FDv2SourceResult> secondSyncResults = new LinkedBlockingQueue<>();
+        secondSyncResults.add(FDv2SourceResult.changeSet(makeChangeSet(false), null));
+
+        BlockingQueue<Boolean> secondCalledQueue = new LinkedBlockingQueue<>();
+
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> new MockQueuedSynchronizer(firstSyncResults),
+            () -> {
+                secondCalledQueue.offer(true);
+                return new MockQueuedSynchronizer(secondSyncResults);
+            }
+        );
+
+        // Long fallback timeout, short initialization fallback timeout
+        FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
+            /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofMillis(100),
+            /* recoveryTimeout= */ Duration.ofSeconds(300),
+            /* parkInitialDelay= */ Duration.ofMinutes(5),
+            /* parkMaxDelay= */ Duration.ofHours(1),
+            /* failoverDelay= */ Duration.ofSeconds(1),
+            /* defaultFDv1FallbackTTL= */ Duration.ofHours(1));
+        resourcesToClose.add(dataSource);
+
+        dataSource.start();
+
+        // Wait for the second synchronizer to be called after the initialization fallback timeout
+        Boolean secondCalled = secondCalledQueue.poll(3, TimeUnit.SECONDS);
+        assertNotNull("Second synchronizer should be called after the initialization fallback timeout", secondCalled);
+    }
+
+    @Test
+    public void noFallbackAfterInitializationTimeoutWhenInitializerProvidedData() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+
+        CompletableFuture<FDv2SourceResult> initializerFuture = CompletableFuture.completedFuture(
+            FDv2SourceResult.changeSet(makeChangeSet(true), null)
+        );
+        ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers = ImmutableList.of(
+            () -> new MockInitializer(initializerFuture)
+        );
+
+        // First: sends nothing
+        BlockingQueue<FDv2SourceResult> firstSyncResults = new LinkedBlockingQueue<>();
+
+        BlockingQueue<Boolean> secondCalledQueue = new LinkedBlockingQueue<>();
+
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> new MockQueuedSynchronizer(firstSyncResults),
+            () -> {
+                secondCalledQueue.offer(true);
+                return new MockQueuedSynchronizer(new LinkedBlockingQueue<>());
+            }
+        );
+
+        FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
+            /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofMillis(100),
+            /* recoveryTimeout= */ Duration.ofSeconds(300),
+            /* parkInitialDelay= */ Duration.ofMinutes(5),
+            /* parkMaxDelay= */ Duration.ofHours(1),
+            /* failoverDelay= */ Duration.ofSeconds(1),
+            /* defaultFDv1FallbackTTL= */ Duration.ofHours(1));
+        resourcesToClose.add(dataSource);
+
+        Future<Void> startFuture = dataSource.start();
+        startFuture.get(2, TimeUnit.SECONDS);
+
+        // The data system has data from the initializer, so the first synchronizer keeps running
+        Boolean secondCalled = secondCalledQueue.poll(500, TimeUnit.MILLISECONDS);
+        assertNull("Second synchronizer should not be called once the data system has data", secondCalled);
     }
 
     // ============================================================================
@@ -2832,6 +2973,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(10),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(20),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2863,6 +3005,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(1),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(2),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2898,6 +3041,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2929,6 +3073,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -2967,6 +3112,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, ImmutableList.of(), null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3001,6 +3147,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3039,6 +3186,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3073,6 +3221,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3112,6 +3261,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3144,6 +3294,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3182,6 +3333,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3215,6 +3367,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3250,6 +3403,7 @@ public class FDv2DataSourceTest extends BaseTest {
 
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3292,6 +3446,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3340,6 +3495,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3383,6 +3539,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3441,6 +3598,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -3501,6 +3659,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3550,6 +3709,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The FDv1 fallback synchronizer is parked for 50-100ms.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, fdv1Fallback, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -3596,6 +3756,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3656,6 +3817,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3707,6 +3869,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // No FDv1 fallback synchronizer is configured, and the fallback TTL ends after 50-100ms.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3751,6 +3914,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // No FDv1 fallback synchronizer is configured, and the fallback lasts much longer than the test.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3797,6 +3961,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The fallback TTL ends after 50-100ms.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, fdv1Fallback, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3853,6 +4018,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3916,6 +4082,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -3970,6 +4137,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // The fallback TTL ends after 50-100ms.
         FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, fdv1Fallback, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4026,6 +4194,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4080,6 +4249,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4144,6 +4314,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4213,6 +4384,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4264,6 +4436,7 @@ public class FDv2DataSourceTest extends BaseTest {
         // No FDv1 fallback synchronizer is configured, and the fallback TTL ends after 50-100ms.
         FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4318,6 +4491,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             logger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4351,6 +4525,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             testLogger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4384,6 +4559,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             testLogger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4423,6 +4599,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             testLogger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4461,6 +4638,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             testLogger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),
@@ -4497,6 +4675,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             testLogger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMillis(100),
             /* parkMaxDelay= */ Duration.ofSeconds(1),
@@ -4539,6 +4718,7 @@ public class FDv2DataSourceTest extends BaseTest {
             Thread.NORM_PRIORITY,
             testLogger,
             /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
             /* recoveryTimeout= */ Duration.ofSeconds(300),
             /* parkInitialDelay= */ Duration.ofMinutes(5),
             /* parkMaxDelay= */ Duration.ofHours(1),

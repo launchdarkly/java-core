@@ -28,15 +28,15 @@ class FDv2DataSource implements DataSource {
     private static final Duration DEFAULT_FALLBACK_TIMEOUT = Duration.ofMinutes(2);
 
     /**
-     * Default recovery timeout of 5 minutes.
-     */
-    private static final Duration DEFAULT_RECOVERY_TIMEOUT = Duration.ofMinutes(5);
-
-    /**
      * Default fallback timeout of 10 seconds while no data has been applied. It runs from the start of
      * each synchronizer.
      */
     private static final Duration DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT = Duration.ofSeconds(10);
+
+    /**
+     * Default recovery timeout of 5 minutes.
+     */
+    private static final Duration DEFAULT_RECOVERY_TIMEOUT = Duration.ofMinutes(5);
 
     /**
      * Default base of the park delay that follows an unexpected failure.
@@ -66,8 +66,8 @@ class FDv2DataSource implements DataSource {
     private final SourceManager sourceManager;
 
     private final Duration fallbackTimeout;
-    private final Duration recoveryTimeout;
     private final Duration initializationFallbackTimeout;
+    private final Duration recoveryTimeout;
     private final Duration parkInitialDelay;
     private final Duration parkMaxDelay;
     private final Duration failoverDelay;
@@ -124,44 +124,12 @@ class FDv2DataSource implements DataSource {
                 threadPriority,
                 logger,
                 DEFAULT_FALLBACK_TIMEOUT,
-                DEFAULT_RECOVERY_TIMEOUT,
                 DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT,
+                DEFAULT_RECOVERY_TIMEOUT,
                 DEFAULT_PARK_INITIAL_DELAY,
                 DEFAULT_PARK_MAX_DELAY,
                 DEFAULT_FAILOVER_DELAY,
                 DEFAULT_FDV1_FALLBACK_TTL);
-    }
-
-    /**
-     * Creates a data source with the given timeouts and delays, and the default initialization fallback timeout.
-     * Tests use this constructor to shorten them.
-     */
-    public FDv2DataSource(
-            ImmutableList<DataSourceFactory<Initializer>> initializers,
-            ImmutableList<DataSourceFactory<Synchronizer>> synchronizers,
-            DataSourceFactory<Synchronizer> fdv1DataSourceFactory,
-            DataSourceUpdateSinkV2 dataSourceUpdates,
-            int threadPriority,
-            LDLogger logger,
-            Duration fallbackTimeout,
-            Duration recoveryTimeout,
-            Duration parkInitialDelay,
-            Duration parkMaxDelay,
-            Duration failoverDelay,
-            Duration defaultFDv1FallbackTTL) {
-        this(initializers,
-                synchronizers,
-                fdv1DataSourceFactory,
-                dataSourceUpdates,
-                threadPriority,
-                logger,
-                fallbackTimeout,
-                recoveryTimeout,
-                DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT,
-                parkInitialDelay,
-                parkMaxDelay,
-                failoverDelay,
-                defaultFDv1FallbackTTL);
     }
 
     /**
@@ -175,8 +143,8 @@ class FDv2DataSource implements DataSource {
             int threadPriority,
             LDLogger logger,
             Duration fallbackTimeout,
-            Duration recoveryTimeout,
             Duration initializationFallbackTimeout,
+            Duration recoveryTimeout,
             Duration parkInitialDelay,
             Duration parkMaxDelay,
             Duration failoverDelay,
@@ -204,8 +172,8 @@ class FDv2DataSource implements DataSource {
         this.threadPriority = threadPriority;
         this.logger = logger;
         this.fallbackTimeout = fallbackTimeout;
-        this.recoveryTimeout = recoveryTimeout;
         this.initializationFallbackTimeout = initializationFallbackTimeout;
+        this.recoveryTimeout = recoveryTimeout;
         this.parkInitialDelay = parkInitialDelay;
         this.parkMaxDelay = parkMaxDelay;
         this.failoverDelay = failoverDelay;
@@ -460,11 +428,9 @@ class FDv2DataSource implements DataSource {
                                                 maybeLogSynchronizerStatusChange(
                                                         synchronizer.name(),
                                                         status.getState());
-                                                // The fallback timeout runs from the first interruption. If the
-                                                // initialization fallback time is earlier, it stays.
+                                                // The fallback timeout runs from the first interruption.
                                                 if (canFallBack) {
-                                                    fallbackTime = earliest(fallbackTime,
-                                                            MonotonicTime.now().plus(fallbackTimeout));
+                                                    fallbackTime = earliest(fallbackTime, MonotonicTime.now().plus(fallbackTimeout));
                                                 }
                                                 dataSourceUpdates.updateStatus(
                                                         DataSourceStatusProvider.State.INTERRUPTED,

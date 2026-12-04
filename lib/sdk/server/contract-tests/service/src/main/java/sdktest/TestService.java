@@ -59,7 +59,9 @@ public class TestService {
     "instance-id",
     "retry-conformance-fdv1-streaming",
     "retry-conformance-fdv1-polling",
-    "diagnostic-events"
+    "retry-conformance-fdv2",
+    "diagnostic-events",
+    "flag-overrides"
   };
 
   static final Gson gson = new GsonBuilder().serializeNulls().create();

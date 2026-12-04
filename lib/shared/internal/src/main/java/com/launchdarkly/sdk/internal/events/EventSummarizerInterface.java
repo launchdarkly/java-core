@@ -14,8 +14,10 @@ import java.util.List;
  * be called from EventProcessor's single message-processing thread.
  */
 public interface EventSummarizerInterface {
+  // The override marker is a new parameter, so it is in a separate overload with a default.
+  // A new parameter on this method would break implementations outside this library.
   /**
-   * Adds information about an evaluation to the summary.
+   * Adds information about an evaluation that no override affected to the summary.
    *
    * @param timestamp    the millisecond timestamp
    * @param flagKey      the flag key
@@ -34,6 +36,37 @@ public interface EventSummarizerInterface {
     LDValue defaultValue,
     LDContext context
   );
+
+  /**
+   * Adds information about an evaluation to the summary.
+   * <p>
+   * Override-affected evaluations are counted separately from other evaluations of the same flag,
+   * version, and variation, so the marker takes part in the counter key. An implementation that
+   * does not override this method counts every evaluation as one that no override affected.
+   * If the method without the marker calls this method, the implementation must also override
+   * this method. If it does not, the two methods call each other and do not stop.
+   *
+   * @param timestamp        the millisecond timestamp
+   * @param flagKey          the flag key
+   * @param flagVersion      the flag version, or -1 if the flag is unknown
+   * @param variation        the result variation, or -1 if none
+   * @param value            the result value
+   * @param defaultValue     the application default value
+   * @param context          the evaluation context
+   * @param overrideAffected true if an override affected the evaluation
+   */
+  default void summarizeEvent(
+    long timestamp,
+    String flagKey,
+    int flagVersion,
+    int variation,
+    LDValue value,
+    LDValue defaultValue,
+    LDContext context,
+    boolean overrideAffected
+  ) {
+    summarizeEvent(timestamp, flagKey, flagVersion, variation, value, defaultValue, context);
+  }
 
   /**
    * Gets all current summarized event data and resets the state to empty.
