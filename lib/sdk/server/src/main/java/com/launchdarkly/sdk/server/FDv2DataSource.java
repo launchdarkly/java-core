@@ -28,6 +28,11 @@ class FDv2DataSource implements DataSource {
     private static final Duration DEFAULT_FALLBACK_TIMEOUT = Duration.ofMinutes(2);
 
     /**
+     * Default time a synchronizer may run without data, while the data system has none, before it falls back.
+     */
+    private static final Duration DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT = Duration.ofSeconds(10);
+
+    /**
      * Default recovery timeout of 5 minutes.
      */
     private static final Duration DEFAULT_RECOVERY_TIMEOUT = Duration.ofMinutes(5);
@@ -60,6 +65,7 @@ class FDv2DataSource implements DataSource {
     private final SourceManager sourceManager;
 
     private final Duration fallbackTimeout;
+    private final Duration initializationFallbackTimeout;
     private final Duration recoveryTimeout;
     private final Duration parkInitialDelay;
     private final Duration parkMaxDelay;
@@ -112,6 +118,7 @@ class FDv2DataSource implements DataSource {
                 threadPriority,
                 logger,
                 DEFAULT_FALLBACK_TIMEOUT,
+                DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT,
                 DEFAULT_RECOVERY_TIMEOUT,
                 DEFAULT_PARK_INITIAL_DELAY,
                 DEFAULT_PARK_MAX_DELAY,
@@ -130,6 +137,7 @@ class FDv2DataSource implements DataSource {
             int threadPriority,
             LDLogger logger,
             Duration fallbackTimeout,
+            Duration initializationFallbackTimeout,
             Duration recoveryTimeout,
             Duration parkInitialDelay,
             Duration parkMaxDelay,
@@ -158,6 +166,7 @@ class FDv2DataSource implements DataSource {
         this.threadPriority = threadPriority;
         this.logger = logger;
         this.fallbackTimeout = fallbackTimeout;
+        this.initializationFallbackTimeout = initializationFallbackTimeout;
         this.recoveryTimeout = recoveryTimeout;
         this.parkInitialDelay = parkInitialDelay;
         this.parkMaxDelay = parkMaxDelay;
@@ -358,6 +367,10 @@ class FDv2DataSource implements DataSource {
                     boolean canRecover = sourceManager.getAvailableSynchronizerCount() > 1 && !sourceManager.isPrimeSynchronizer();
                     MonotonicTime recoveryTime = canRecover ? MonotonicTime.now().plus(recoveryTimeout) : null;
                     MonotonicTime fallbackTime = null;
+                    // Until the data system has data, fall back if this synchronizer sends none in time.
+                    if (canFallBack && !isInitialized()) {
+                        fallbackTime = MonotonicTime.now().plus(initializationFallbackTimeout);
+                    }
                     // True once the loop has seen the deadline pass.
                     boolean recoveryMet = false;
                     boolean fallbackMet = false;
@@ -407,8 +420,8 @@ class FDv2DataSource implements DataSource {
                                                         synchronizer.name(),
                                                         status.getState());
                                                 // The fallback timeout runs from the first interruption.
-                                                if (canFallBack && fallbackTime == null) {
-                                                    fallbackTime = MonotonicTime.now().plus(fallbackTimeout);
+                                                if (canFallBack) {
+                                                    fallbackTime = earliest(fallbackTime, MonotonicTime.now().plus(fallbackTimeout));
                                                 }
                                                 dataSourceUpdates.updateStatus(
                                                         DataSourceStatusProvider.State.INTERRUPTED,
