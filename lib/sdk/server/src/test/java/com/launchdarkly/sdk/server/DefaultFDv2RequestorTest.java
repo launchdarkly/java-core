@@ -363,6 +363,33 @@ public class DefaultFDv2RequestorTest extends BaseTest {
     }
 
     @Test
+    public void invalidJsonDoesNotCacheEtag() throws Exception {
+        Handler invalidResponse = Handlers.all(
+            Handlers.header("ETag", "invalid-etag"),
+            Handlers.bodyJson("{ invalid json }")
+        );
+        Handler validResponse = Handlers.bodyJson(VALID_EVENTS_JSON);
+
+        try (HttpServer server = HttpServer.start(Handlers.sequential(invalidResponse, validResponse))) {
+            try (DefaultFDv2Requestor requestor = makeRequestor(server)) {
+                try {
+                    requestor.Poll(Selector.EMPTY).get(5, TimeUnit.SECONDS);
+                    fail("Expected ExecutionException");
+                } catch (ExecutionException e) {
+                    assertThat(e.getCause(), notNullValue());
+                }
+
+                assertNull(server.getRecorder().requireRequest().getHeader("If-None-Match"));
+
+                FDv2Requestor.FDv2PayloadResponse response =
+                    requestor.Poll(Selector.EMPTY).get(5, TimeUnit.SECONDS);
+                assertEquals(3, response.getEvents().size());
+                assertNull(server.getRecorder().requireRequest().getHeader("If-None-Match"));
+            }
+        }
+    }
+
+    @Test
     public void missingEventsPropertyThrowsException() throws Exception {
         Handler resp = Handlers.bodyJson("{}");
 
