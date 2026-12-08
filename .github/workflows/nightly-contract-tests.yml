@@ -21,25 +21,23 @@ jobs:
     runs-on: ubuntu-latest
     # The long-running tests wait on real backoff and park timing, and the
     # harness runs tests one at a time, so the two harness versions run as
-    # parallel jobs. Each limit leaves headroom for a regression that makes
-    # scenarios burn their full timeouts, while staying well under the 6-hour
-    # default that would otherwise apply.
-    timeout-minutes: ${{ matrix.timeout-minutes }}
+    # parallel jobs.
+    #
+    # Every SDK's nightly contract tests use 180 minutes for every job. v2 takes
+    # about 75 minutes. v3 takes about 90, and up to 120 when every park draws
+    # its longest length: the "synchronizer parking" tests (sdk-test-harness
+    # v3.2.0-alpha.22) wait out real FDv2 parks of 2.5 to 20 minutes, which the
+    # RETRY specification fixes. The rest is headroom for a regression that
+    # makes scenarios burn their full timeouts, well under the 6-hour default.
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         include:
-          # About 75 minutes.
           - harness: v2
             suppressions: test-suppressions.txt
-            timeout-minutes: 120
-          # About 90 minutes, and up to 120 when every park draws its longest
-          # length. The "synchronizer parking" tests (sdk-test-harness
-          # v3.2.0-alpha.22) wait out real FDv2 parks of 2.5 to 20 minutes,
-          # which the RETRY specification fixes.
           - harness: v3
             suppressions: test-suppressions-fdv2.txt
-            timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
         with:
