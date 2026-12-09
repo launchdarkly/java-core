@@ -513,6 +513,72 @@ public class DefaultEventProcessorTest extends BaseEventTest {
   }
 
   @Test
+  public void flushBlockingWithTimeoutFlushesAgainAsSoonAsOneBusyWorkerFinishes() throws Exception {
+    // The first send blocks until slow is released, and every later one until fast is released.
+    CountDownLatch slow = new CountDownLatch(1);
+    CountDownLatch fast = new CountDownLatch(1);
+    CountDownLatch firstEntered = new CountDownLatch(1);
+    CountDownLatch secondEntered = new CountDownLatch(1);
+    AtomicInteger calls = new AtomicInteger();
+    AtomicInteger delivered = new AtomicInteger();
+    EventSender es = new EventSender() {
+      public Result sendAnalyticsEvents(byte[] data, int eventCount, URI eventsBaseUri) {
+        int call = calls.incrementAndGet();
+        (call == 1 ? firstEntered : secondEntered).countDown();
+        try {
+          (call == 1 ? slow : fast).await();
+        } catch (InterruptedException e) {}
+        delivered.incrementAndGet();
+        return Result.success(null);
+      }
+      public Result sendDiagnosticEvent(byte[] data, URI eventsBaseUri) {
+        return Result.success(null);
+      }
+      public void close() {
+        slow.countDown();
+        fast.countDown();
+      }
+    };
+    // close() waits for the workers before it closes the sender, so a failed assertion must not
+    // leave a send blocked.
+    try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es).eventSendingThreadPoolSize(2))) {
+      try {
+        // Both workers are stuck, one on each of the first two batches, and the third batch fills the
+        // payload queue.
+        ep.sendEvent(identifyEvent(user));
+        ep.flushAsync();
+        assertTrue(firstEntered.await(5, TimeUnit.SECONDS));
+        ep.sendEvent(identifyEvent(user));
+        ep.flushAsync();
+        assertTrue(secondEntered.await(5, TimeUnit.SECONDS));
+        ep.sendEvent(identifyEvent(user));
+        ep.flushBlocking(); // returns once the third batch is in the payload queue
+        // So the timed flush of this fourth batch finds every worker busy and has to try again.
+        ep.sendEvent(identifyEvent(user));
+        FutureTask<Boolean> flush = new FutureTask<>(() -> ep.flushBlocking(5000));
+        new Thread(flush).start();
+        Thread.sleep(100);
+        assertFalse(flush.isDone());
+        // One worker finishes and drains the queue while the other is still stuck. The fourth batch
+        // must go out now, not only after the slow send finishes too.
+        fast.countDown();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (delivered.get() < 3 && System.nanoTime() < deadline) {
+          Thread.sleep(10);
+        }
+        assertEquals(3, delivered.get());
+        assertFalse(flush.isDone()); // still waiting for the slow send
+        slow.countDown();
+        assertTrue(flush.get(5, TimeUnit.SECONDS));
+        assertEquals(4, delivered.get());
+      } finally {
+        slow.countDown();
+        fast.countDown();
+      }
+    }
+  }
+
+  @Test
   public void flushBlockingWithTimeoutReturnsFalseAfterClose() throws Exception {
     MockEventSender es = new MockEventSender();
     DefaultEventProcessor ep = makeEventProcessor(baseConfig(es));

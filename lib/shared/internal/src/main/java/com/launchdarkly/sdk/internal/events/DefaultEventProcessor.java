@@ -150,8 +150,10 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
         return false;
       case SKIPPED_BUSY:
         // Every worker was busy and the payload queue was full, so the dispatcher kept the events.
-        // Wait for those deliveries to finish, then flush again.
-        if (!dispatcher.waitUntilAllFlushWorkersInactive(deadline)) {
+        // The queue has room again once one of those deliveries finishes and its worker takes the
+        // queued payload, so wait for one fewer busy worker, not for all of them, then flush again.
+        // If the queue is still full by then, this goes round again with the lower count.
+        if (!dispatcher.waitUntilFewerFlushWorkersBusyThan(message.busyFlushWorkersAtSkip, deadline)) {
           return false;
         }
         continue;
@@ -315,6 +317,8 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     // Set by the dispatcher for a FLUSH message before it completes the message. Releasing the reply
     // semaphore publishes it to the waiting thread.
     private volatile FlushOutcome flushOutcome = FlushOutcome.HANDLED;
+    // For a SKIPPED_BUSY outcome, how many flush workers were busy, counting the queued payload.
+    private volatile int busyFlushWorkersAtSkip;
 
     private EventProcessorMessage(MessageType type, Event event, boolean sync) {
       this.type = type;
@@ -374,6 +378,9 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     private final AtomicBoolean closed;
     private final List<SendEventsTask> flushWorkers;
     private final AtomicInteger busyFlushWorkersCount;
+    // The busy-worker count when triggerFlush last found the payload queue full. Only the dispatcher
+    // thread reads or writes it.
+    private int busyFlushWorkersAtLastSkip;
     private final AtomicLong lastKnownPastTime = new AtomicLong(0);
     private final AtomicBoolean disabled = new AtomicBoolean(false);
     private final DeliveryCooldownTracker cooldown;
@@ -497,6 +504,7 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
               break;
             case FLUSH:
               message.flushOutcome = offline.get() ? FlushOutcome.NOT_SENT : triggerFlush(outbox, payloadQueue);
+              message.busyFlushWorkersAtSkip = busyFlushWorkersAtLastSkip;
               break;
             case FLUSH_USERS:
               if (contextDeduplicator != null) {
@@ -572,8 +580,15 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
 
     // Returns false if the deadline (a System.nanoTime value) passes before the workers are idle.
     boolean waitUntilAllFlushWorkersInactive(long deadlineNanos) {
+      return waitUntilFewerFlushWorkersBusyThan(1, deadlineNanos);
+    }
+
+    // Returns false if the deadline (a System.nanoTime value) passes before fewer than limit flush
+    // workers are busy. A limit below 1 is treated as 1, so this cannot wait for an impossible count.
+    boolean waitUntilFewerFlushWorkersBusyThan(int limit, long deadlineNanos) {
+      int atLeast = Math.max(1, limit);
       synchronized(busyFlushWorkersCount) {
-        while (busyFlushWorkersCount.get() != 0) {
+        while (busyFlushWorkersCount.get() >= atLeast) {
           long remaining = deadlineNanos - System.nanoTime();
           if (remaining <= 0) {
             return false;
@@ -712,10 +727,12 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
         logger.debug("Skipped flushing because all workers are busy");
         // All the workers are busy so we can't flush now; keep the events in our state
         outbox.summarizer.restoreTo(payload.summaries);
+        int busyWorkersAfterSkip;
         synchronized(busyFlushWorkersCount) {
-          busyFlushWorkersCount.decrementAndGet();
+          busyWorkersAfterSkip = busyFlushWorkersCount.decrementAndGet();
           busyFlushWorkersCount.notifyAll(); // there can be more than one waiter
         }
+        busyFlushWorkersAtLastSkip = busyWorkersAfterSkip;
         return FlushOutcome.SKIPPED_BUSY;
       }
     }
