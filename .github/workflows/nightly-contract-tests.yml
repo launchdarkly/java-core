@@ -96,7 +96,7 @@ jobs:
           path: /tmp/sdk-test-service.log
           if-no-files-found: warn
 
-  notify-slack-on-failure:
+  notify-failure:
     runs-on: ubuntu-latest
     # Any outcome that is not a clean pass, not just 'failure' -- this also
     # covers a timeout or an infrastructure cancellation.
@@ -104,31 +104,10 @@ jobs:
     needs:
       - nightly-contract-tests
     steps:
-      - name: Send Slack notification
-        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+      - uses: launchdarkly/gh-actions/actions/notify-workflow-failure@notify-workflow-failure/v0.1.0
         with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          payload: |
-            {
-              "blocks": [
-                {
-                  "type": "section",
-                  "text": {
-                    "type": "mrkdwn",
-                    "text": ":warning: *Nightly Contract Tests Did Not Pass* :warning:\nThe nightly contract tests (with long-running tests enabled) finished with result `${{ needs.nightly-contract-tests.result }}` on `${{ github.ref_name }}`."
-                  },
-                  "accessory": {
-                    "type": "button",
-                    "text": {
-                      "type": "plain_text",
-                      "text": "View failed run"
-                    },
-                    "url": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-                  }
-                }
-              ]
-            }
+          token: ${{ secrets.SLACK_APP_TOKEN }}
+          channel: "#sdks-java"
 
   test-slack-notification:
     runs-on: ubuntu-latest
