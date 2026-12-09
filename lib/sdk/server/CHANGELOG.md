@@ -2,6 +2,52 @@
 
 All notable changes to the LaunchDarkly Java SDK will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [7.20.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.2...launchdarkly-java-server-sdk-7.20.0) (2026-12-03)
+
+
+### Features
+
+* Add experimental support for file-based flag overrides ([5b3d8ea](https://github.com/launchdarkly/java-core/commit/5b3d8ea45f97356695cd9d7b4a62dcd1485b7e9b))
+
+
+### Bug Fixes
+
+* Keep flag file content out of the file data source's parse error messages ([5b3d8ea](https://github.com/launchdarkly/java-core/commit/5b3d8ea45f97356695cd9d7b4a62dcd1485b7e9b))
+* Prevent YAML flag files that are parsed at the same time from returning each other's data ([5b3d8ea](https://github.com/launchdarkly/java-core/commit/5b3d8ea45f97356695cd9d7b4a62dcd1485b7e9b))
+* Report a YAML flag file value that does not match its explicit tag as invalid data instead of an unexpected exception ([5b3d8ea](https://github.com/launchdarkly/java-core/commit/5b3d8ea45f97356695cd9d7b4a62dcd1485b7e9b))
+* Use the server's FDv1 fallback TTL from the header and goodbye ([#278](https://github.com/launchdarkly/java-core/issues/278)) ([e279d61](https://github.com/launchdarkly/java-core/commit/e279d61139e90e19b5b199916558ab776d5e47a5))
+
+## [7.19.2](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.1...launchdarkly-java-server-sdk-7.19.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* Tolerate status updates with no error in the data source outage tracker ([#293](https://github.com/launchdarkly/java-core/issues/293)) ([240fd36](https://github.com/launchdarkly/java-core/commit/240fd362ff15b0d9150af79a934a55853af7d516))
+
+## [7.19.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.0...launchdarkly-java-server-sdk-7.19.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* Drop trackMetric events with a NaN or infinite metric value ([#287](https://github.com/launchdarkly/java-core/issues/287)) ([319a441](https://github.com/launchdarkly/java-core/commit/319a4414d45993a6541388051c41645714b15890))
+
+## [7.19.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.2...launchdarkly-java-server-sdk-7.19.0) (2026-11-20)
+
+
+### Features
+
+* adopt the event-delivery cooldown from java-sdk-internal ([#257](https://github.com/launchdarkly/java-core/issues/257)) ([e21c23b](https://github.com/launchdarkly/java-core/commit/e21c23b902c8696c592821d937bc0d62825cc604))
+
+## [7.18.2](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.1...launchdarkly-java-server-sdk-7.18.2) (2026-11-20)
+
+
+### Bug Fixes
+
+* Clear empty FDv2 selectors in shared protocol handling ([#261](https://github.com/launchdarkly/java-core/issues/261)) ([576b081](https://github.com/launchdarkly/java-core/commit/576b0814c84190b94252cb1b2c82d3a09ce5b8b3))
+* Prevent flags in a persistent store from becoming available to mobile keys ([#275](https://github.com/launchdarkly/java-core/issues/275)) ([32c8676](https://github.com/launchdarkly/java-core/commit/32c86765334397c41b5e37b09c2d3aa82b13dd0f))
+* Treat a null optional property in flag data as omitted ([#268](https://github.com/launchdarkly/java-core/issues/268)) ([3af465d](https://github.com/launchdarkly/java-core/commit/3af465d9ae85b969c927ce8654b96b897400c13e))
+* Update launchdarkly-java-sdk-internal to 1.13.0 ([#272](https://github.com/launchdarkly/java-core/issues/272)) ([9cc5885](https://github.com/launchdarkly/java-core/commit/9cc5885999920d79f16b648ae0ebfb062f56eab7))
+
 ## [7.18.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.18.0...launchdarkly-java-server-sdk-7.18.1) (2026-11-16)
 
 

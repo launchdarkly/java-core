@@ -5,6 +5,7 @@ import com.launchdarkly.logging.LDLogger;
 import com.launchdarkly.logging.LogValues;
 import com.launchdarkly.sdk.fdv2.SourceSignal;
 import com.launchdarkly.sdk.server.datasources.FDv2SourceResult;
+import com.launchdarkly.sdk.server.datasources.FDv1Fallback;
 import com.launchdarkly.sdk.server.datasources.Initializer;
 import com.launchdarkly.sdk.server.datasources.Synchronizer;
 import com.launchdarkly.sdk.server.interfaces.DataSourceStatusProvider;
@@ -25,6 +26,11 @@ class FDv2DataSource implements DataSource {
      * Default fallback timeout of 2 minutes.
      */
     private static final Duration DEFAULT_FALLBACK_TIMEOUT = Duration.ofMinutes(2);
+
+    /**
+     * Default time a synchronizer may run without data, while the data system has none, before it falls back.
+     */
+    private static final Duration DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT = Duration.ofSeconds(10);
 
     /**
      * Default recovery timeout of 5 minutes.
@@ -59,6 +65,7 @@ class FDv2DataSource implements DataSource {
     private final SourceManager sourceManager;
 
     private final Duration fallbackTimeout;
+    private final Duration initializationFallbackTimeout;
     private final Duration recoveryTimeout;
     private final Duration parkInitialDelay;
     private final Duration parkMaxDelay;
@@ -111,6 +118,7 @@ class FDv2DataSource implements DataSource {
                 threadPriority,
                 logger,
                 DEFAULT_FALLBACK_TIMEOUT,
+                DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT,
                 DEFAULT_RECOVERY_TIMEOUT,
                 DEFAULT_PARK_INITIAL_DELAY,
                 DEFAULT_PARK_MAX_DELAY,
@@ -129,6 +137,7 @@ class FDv2DataSource implements DataSource {
             int threadPriority,
             LDLogger logger,
             Duration fallbackTimeout,
+            Duration initializationFallbackTimeout,
             Duration recoveryTimeout,
             Duration parkInitialDelay,
             Duration parkMaxDelay,
@@ -157,6 +166,7 @@ class FDv2DataSource implements DataSource {
         this.threadPriority = threadPriority;
         this.logger = logger;
         this.fallbackTimeout = fallbackTimeout;
+        this.initializationFallbackTimeout = initializationFallbackTimeout;
         this.recoveryTimeout = recoveryTimeout;
         this.parkInitialDelay = parkInitialDelay;
         this.parkMaxDelay = parkMaxDelay;
@@ -182,8 +192,8 @@ class FDv2DataSource implements DataSource {
             }
 
             // If an initializer signalled FDv1 fallback, fall back to FDv1 before any synchronizer runs.
-            if (initializerOutcome.fallbackToFDv1) {
-                fallBackToFDv1(jittered(defaultFDv1FallbackTTL), initializerOutcome.errorInfo);
+            if (initializerOutcome.fallback != null) {
+                fallBackToFDv1(fallbackTTL(initializerOutcome.fallback), initializerOutcome.errorInfo);
             }
 
             if (!sourceManager.hasFDv2Synchronizers() && !sourceManager.hasAvailableSynchronizers()) {
@@ -245,7 +255,7 @@ class FDv2DataSource implements DataSource {
                                 dataSourceUpdates.updateStatus(DataSourceStatusProvider.State.VALID, null);
                                 startFuture.complete(true);
                                 if (result.isFdv1Fallback()) {
-                                    return InitializerOutcome.fallbackToFDv1(null);
+                                    return InitializerOutcome.fallbackToFDv1(null, result.getFdv1Fallback().get());
                                 }
                                 return InitializerOutcome.completed();
                             }
@@ -281,7 +291,7 @@ class FDv2DataSource implements DataSource {
                     // to the FDv1 fallback synchronizer; the eventual VALID status will come
                     // from the FDv1 synchronizer once it serves a full payload.
                     if (result.isFdv1Fallback()) {
-                        return InitializerOutcome.fallbackToFDv1(fallbackErrorInfo);
+                        return InitializerOutcome.fallbackToFDv1(fallbackErrorInfo, result.getFdv1Fallback().get());
                     }
                 }
             } catch (ExecutionException | InterruptedException | CancellationException e) {
@@ -318,20 +328,20 @@ class FDv2DataSource implements DataSource {
      * server-directed FDv1 fallback before the synchronizer phase begins.
      */
     private static final class InitializerOutcome {
-        final boolean fallbackToFDv1;
+        final FDv1Fallback fallback;
         final DataSourceStatusProvider.ErrorInfo errorInfo;
 
-        private InitializerOutcome(boolean fallbackToFDv1, DataSourceStatusProvider.ErrorInfo errorInfo) {
-            this.fallbackToFDv1 = fallbackToFDv1;
+        private InitializerOutcome(FDv1Fallback fallback, DataSourceStatusProvider.ErrorInfo errorInfo) {
+            this.fallback = fallback;
             this.errorInfo = errorInfo;
         }
 
         static InitializerOutcome completed() {
-            return new InitializerOutcome(false, null);
+            return new InitializerOutcome(null, null);
         }
 
-        static InitializerOutcome fallbackToFDv1(DataSourceStatusProvider.ErrorInfo errorInfo) {
-            return new InitializerOutcome(true, errorInfo);
+        static InitializerOutcome fallbackToFDv1(DataSourceStatusProvider.ErrorInfo errorInfo, FDv1Fallback fallback) {
+            return new InitializerOutcome(fallback, errorInfo);
         }
     }
 
@@ -357,6 +367,10 @@ class FDv2DataSource implements DataSource {
                     boolean canRecover = sourceManager.getAvailableSynchronizerCount() > 1 && !sourceManager.isPrimeSynchronizer();
                     MonotonicTime recoveryTime = canRecover ? MonotonicTime.now().plus(recoveryTimeout) : null;
                     MonotonicTime fallbackTime = null;
+                    // Until the data system has data, fall back if this synchronizer sends none in time.
+                    if (canFallBack && !isInitialized()) {
+                        fallbackTime = MonotonicTime.now().plus(initializationFallbackTimeout);
+                    }
                     // True once the loop has seen the deadline pass.
                     boolean recoveryMet = false;
                     boolean fallbackMet = false;
@@ -406,8 +420,8 @@ class FDv2DataSource implements DataSource {
                                                         synchronizer.name(),
                                                         status.getState());
                                                 // The fallback timeout runs from the first interruption.
-                                                if (canFallBack && fallbackTime == null) {
-                                                    fallbackTime = MonotonicTime.now().plus(fallbackTimeout);
+                                                if (canFallBack) {
+                                                    fallbackTime = earliest(fallbackTime, MonotonicTime.now().plus(fallbackTimeout));
                                                 }
                                                 dataSourceUpdates.updateStatus(
                                                         DataSourceStatusProvider.State.INTERRUPTED,
@@ -458,13 +472,13 @@ class FDv2DataSource implements DataSource {
                                 if (result.isFdv1Fallback()) {
                                     if (sourceManager.isCurrentSynchronizerFDv1Fallback()) {
                                         // A directive during the FDv1 fallback replaces its TTL, and FDv1 keeps running.
-                                        Duration fallbackTTL = jittered(defaultFDv1FallbackTTL);
+                                        Duration fallbackTTL = fallbackTTL(result.getFdv1Fallback().get());
                                         sourceManager.startFDv1Fallback(MonotonicTime.now().plus(fallbackTTL));
                                         logger.info("Retrying the configured synchronizers in {}s.", fallbackTTL.getSeconds());
                                     } else {
                                         // A directive to fall back to FDv1 ends the run of an FDv2 synchronizer.
                                         fallBackToFDv1(
-                                                jittered(defaultFDv1FallbackTTL),
+                                                fallbackTTL(result.getFdv1Fallback().get()),
                                                 result.getStatus() != null ? result.getStatus().getErrorInfo() : null);
                                         // The directive takes over, so there is no failover delay after a park.
                                         parked = false;
@@ -617,6 +631,13 @@ class FDv2DataSource implements DataSource {
             }
         }
         return earliest;
+    }
+
+    Duration fallbackTTL(FDv1Fallback fallback) {
+        Duration serverTTL = fallback.getTtl();
+        return serverTTL != null && serverTTL.compareTo(Duration.ZERO) > 0
+                && serverTTL.compareTo(Duration.ofHours(1)) <= 0
+                ? serverTTL : jittered(defaultFDv1FallbackTTL);
     }
 
     /**

@@ -74,12 +74,12 @@ class FileDataSourceBase {
                 Instant.now()
             );
             // For initializers, file errors are terminal. For synchronizers, they are recoverable.
-            return FDv2SourceResult.interrupted(errorInfo, false);
+            return FDv2SourceResult.interrupted(errorInfo, null);
         }
 
         Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>> data = builder.build();
         ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet = buildChangeSet(data);
-        return FDv2SourceResult.changeSet(changeSet, false);
+        return FDv2SourceResult.changeSet(changeSet, null);
     }
 
     /**
@@ -108,8 +108,7 @@ class FileDataSourceBase {
      * where the cause may be null.
      */
     private String getErrorDescription(FileDataException e) {
-        // FileDataException.getDescription() has a bug where it calls getCause().toString()
-        // without null checking. We work around this by building our own description.
+        // Unlike FileDataException.getDescription(), this leaves out the source.
         StringBuilder s = new StringBuilder();
         if (e.getMessage() != null) {
             s.append(e.getMessage());

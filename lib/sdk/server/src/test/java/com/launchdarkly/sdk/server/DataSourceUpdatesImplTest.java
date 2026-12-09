@@ -41,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 
 import static com.launchdarkly.sdk.server.DataModel.FEATURES;
 import static com.launchdarkly.sdk.server.DataModel.SEGMENTS;
+import static com.launchdarkly.sdk.server.ModelBuilders.clauseMatchingSegment;
 import static com.launchdarkly.sdk.server.ModelBuilders.flagBuilder;
 import static com.launchdarkly.sdk.server.ModelBuilders.prerequisite;
 import static com.launchdarkly.sdk.server.ModelBuilders.ruleBuilder;
@@ -623,6 +624,53 @@ public class DataSourceUpdatesImplTest {
   }
   
   @Test
+  public void outageTrackerToleratesInterruptedStatusWithNoError() throws Exception {
+    BlockingQueue<String> outageErrors = new LinkedBlockingQueue<>();
+    Duration outageTimeout = Duration.ofMillis(100);
+
+    DataSourceUpdatesImpl updates = new DataSourceUpdatesImpl(
+        inMemoryDataStore(),
+        null,
+        flagChangeBroadcaster,
+        EventBroadcasterImpl.forDataSourceStatus(sharedExecutor, nullLogger),
+        sharedExecutor,
+        outageTimeout,
+        nullLogger
+    );
+    updates.onOutageErrorLog = outageErrors::add;
+
+    // a status update during an outage is not required to carry an error
+    updates.updateStatus(State.INTERRUPTED, ErrorInfo.fromHttpError(401));
+    updates.updateStatus(State.INTERRUPTED, null);
+
+    String errorsDesc = awaitValue(outageErrors, 250, TimeUnit.MILLISECONDS);
+    assertThat(errorsDesc, containsString("ERROR_RESPONSE(401) (1 time)"));
+  }
+
+  @Test
+  public void outageTrackerToleratesFirstInterruptedStatusWithNoError() throws Exception {
+    BlockingQueue<String> outageErrors = new LinkedBlockingQueue<>();
+    Duration outageTimeout = Duration.ofMillis(100);
+
+    DataSourceUpdatesImpl updates = new DataSourceUpdatesImpl(
+        inMemoryDataStore(),
+        null,
+        flagChangeBroadcaster,
+        EventBroadcasterImpl.forDataSourceStatus(sharedExecutor, nullLogger),
+        sharedExecutor,
+        outageTimeout,
+        nullLogger
+    );
+    updates.onOutageErrorLog = outageErrors::add;
+
+    // the outage must still be timed even when its first report carries no error
+    updates.updateStatus(State.VALID, null);
+    updates.updateStatus(State.INTERRUPTED, null);
+
+    awaitValue(outageErrors, 250, TimeUnit.MILLISECONDS);
+  }
+
+  @Test
   public void applyFullChangeSetSendsEventsForNewlyAddedFlags() throws Exception {
     DataSourceUpdatesImpl updates = makeInstance(inMemoryDataStore());
     updates.apply(makeFullChangeSet(flagBuilder("flag1").version(1).build()));
@@ -1052,5 +1100,34 @@ public class DataSourceUpdatesImplTest {
     // PersistentDataStoreWrapperTest), not here.
     updates.apply(new ChangeSet<>(ChangeSetType.Full, Selector.make(2, "state2"), data, null, true));
     assertNull(legacyStore.getEnvironmentId());
+  }
+
+  @Test
+  public void sendsEventsToOverridesThatDependOnAnUpdatedItem() throws Exception {
+    // The override "overridden" matches the LaunchDarkly segment "segment1". The LaunchDarkly flag
+    // "parent" has "overridden" as a prerequisite, so a change to the segment reaches parent through
+    // the override entry: LaunchDarkly data -> override entry -> LaunchDarkly data.
+    DataStore store = inMemoryDataStore();
+    DataSourceUpdatesImpl storeUpdates = makeInstance(store);
+    OverrideLayer layer = new OverrideLayer();
+    layer.setAll(OverrideLayerTest.flagsOnly(flagBuilder("overridden").version(1).on(true)
+        .rules(ruleBuilder().id("r").variation(0).clauses(clauseMatchingSegment("segment1")).build()).build()));
+    storeUpdates.setExternalDependencies(layer);
+    DataBuilder builder = new DataBuilder()
+        .addAny(FEATURES,
+            flagBuilder("parent").version(1).prerequisites(prerequisite("overridden", 0)).build())
+        .addAny(SEGMENTS,
+            segmentBuilder("segment1").version(1).build());
+    storeUpdates.init(builder.build());
+
+    BlockingQueue<FlagChangeEvent> eventSink = new LinkedBlockingQueue<>();
+    flagChangeBroadcaster.register(eventSink::add);
+
+    storeUpdates.upsert(SEGMENTS, "segment1", new ItemDescriptor(2, segmentBuilder("segment1").version(2).build()));
+    expectEvents(eventSink, "overridden", "parent");
+
+    // An item nothing references notifies no flag.
+    storeUpdates.upsert(SEGMENTS, "other", new ItemDescriptor(1, segmentBuilder("other").version(1).build()));
+    assertNull(eventSink.poll(200, TimeUnit.MILLISECONDS));
   }
 }
