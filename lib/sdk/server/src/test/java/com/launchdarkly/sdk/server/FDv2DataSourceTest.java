@@ -738,6 +738,227 @@ public class FDv2DataSourceTest extends BaseTest {
     }
 
     // ============================================================================
+    // Initialization Fallback
+    // ============================================================================
+
+    // The steady-state fallback timeout is 2 minutes, so only the initialization fallback timeout of
+    // 100 milliseconds can move these tests to another synchronizer.
+    private FDv2DataSource dataSourceWithShortInitializationFallback(
+            ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers,
+            ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers,
+            DataSourceUpdateSinkV2 sink) {
+        FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, testLogger,
+            /* fallbackTimeout= */ Duration.ofMinutes(2),
+            /* initializationFallbackTimeout= */ Duration.ofMillis(100),
+            /* recoveryTimeout= */ Duration.ofMinutes(5),
+            /* parkInitialDelay= */ Duration.ofMinutes(5),
+            /* parkMaxDelay= */ Duration.ofHours(1),
+            /* failoverDelay= */ Duration.ofMillis(10),
+            /* defaultFDv1FallbackTTL= */ Duration.ofHours(1));
+        resourcesToClose.add(dataSource);
+        return dataSource;
+    }
+
+    @Test
+    public void silentSynchronizerFallsBackBeforeDataIsApplied() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+        BlockingQueue<FDv2SourceResult> secondSyncResults = new LinkedBlockingQueue<>();
+        secondSyncResults.add(FDv2SourceResult.changeSet(makeChangeSet(true), null));
+
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> new MockQueuedSynchronizer(new LinkedBlockingQueue<>(), "silent-sync"),
+            () -> new MockQueuedSynchronizer(secondSyncResults, "second-sync")
+        );
+
+        FDv2DataSource dataSource = dataSourceWithShortInitializationFallback(ImmutableList.of(), synchronizers, sink);
+        dataSource.start().get(5, TimeUnit.SECONDS);
+
+        assertTrue(dataSource.isInitialized());
+        assertEquals(1, sink.getApplyCount());
+        assertTrue(logTextContains(logCapture, LDLogLevel.INFO,
+            "Fallback condition met, falling back from synchronizer 'silent-sync'."));
+    }
+
+    @Test
+    public void silentSynchronizerAfterAParkedSynchronizerFallsBackBeforeDataIsApplied() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+        BlockingQueue<FDv2SourceResult> firstSyncResults = new LinkedBlockingQueue<>();
+        firstSyncResults.add(makeTerminalErrorResult());
+        BlockingQueue<FDv2SourceResult> thirdSyncResults = new LinkedBlockingQueue<>();
+        thirdSyncResults.add(FDv2SourceResult.changeSet(makeChangeSet(true), null));
+
+        // The first synchronizer is parked, the second never sends anything, and the third has data.
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> new MockQueuedSynchronizer(firstSyncResults),
+            () -> new MockQueuedSynchronizer(new LinkedBlockingQueue<>()),
+            () -> new MockQueuedSynchronizer(thirdSyncResults)
+        );
+
+        FDv2DataSource dataSource = dataSourceWithShortInitializationFallback(ImmutableList.of(), synchronizers, sink);
+        dataSource.start().get(5, TimeUnit.SECONDS);
+
+        assertTrue(dataSource.isInitialized());
+        assertEquals(1, sink.getApplyCount());
+    }
+
+    @Test
+    public void interruptedSynchronizerFallsBackBeforeDataIsApplied() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+        BlockingQueue<FDv2SourceResult> firstSyncResults = new LinkedBlockingQueue<>();
+        firstSyncResults.add(makeInterruptedResult());
+        BlockingQueue<FDv2SourceResult> secondSyncResults = new LinkedBlockingQueue<>();
+        secondSyncResults.add(FDv2SourceResult.changeSet(makeChangeSet(true), null));
+
+        // The interruption does not replace the initialization fallback time with the 2 minute fallback time.
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> new MockQueuedSynchronizer(firstSyncResults),
+            () -> new MockQueuedSynchronizer(secondSyncResults)
+        );
+
+        FDv2DataSource dataSource = dataSourceWithShortInitializationFallback(ImmutableList.of(), synchronizers, sink);
+        dataSource.start().get(5, TimeUnit.SECONDS);
+
+        assertTrue(dataSource.isInitialized());
+        assertEquals(1, sink.getApplyCount());
+    }
+
+    @Test
+    public void silentFallbackSynchronizerFallsBackToThePrimaryBeforeDataIsApplied() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+        AtomicInteger primaryBuilds = new AtomicInteger(0);
+        BlockingQueue<FDv2SourceResult> primaryResultsOnSecondBuild = new LinkedBlockingQueue<>();
+        primaryResultsOnSecondBuild.add(FDv2SourceResult.changeSet(makeChangeSet(true), null));
+
+        // Both synchronizers are silent until the primary is built for the second time.
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> primaryBuilds.incrementAndGet() == 1
+                ? new MockQueuedSynchronizer(new LinkedBlockingQueue<>())
+                : new MockQueuedSynchronizer(primaryResultsOnSecondBuild),
+            () -> new MockQueuedSynchronizer(new LinkedBlockingQueue<>())
+        );
+
+        FDv2DataSource dataSource = dataSourceWithShortInitializationFallback(ImmutableList.of(), synchronizers, sink);
+        dataSource.start().get(5, TimeUnit.SECONDS);
+
+        assertTrue(dataSource.isInitialized());
+        assertEquals(2, primaryBuilds.get());
+    }
+
+    @Test
+    public void silentSynchronizerFallsBackWhenTheStoreRejectedInitializerData() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink() {
+            @Override
+            public boolean apply(ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet) {
+                super.apply(changeSet);
+                // The store rejects only the initializer's data.
+                return getApplyCount() > 1;
+            }
+        };
+        ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers = ImmutableList.of(
+            () -> new MockInitializer(CompletableFuture.completedFuture(
+                FDv2SourceResult.changeSet(makeChangeSet(true), null)))
+        );
+        BlockingQueue<FDv2SourceResult> secondSyncResults = new LinkedBlockingQueue<>();
+        secondSyncResults.add(FDv2SourceResult.changeSet(makeChangeSet(true), null));
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> new MockQueuedSynchronizer(new LinkedBlockingQueue<>()),
+            () -> new MockQueuedSynchronizer(secondSyncResults)
+        );
+
+        FDv2DataSource dataSource = dataSourceWithShortInitializationFallback(initializers, synchronizers, sink);
+        dataSource.start().get(5, TimeUnit.SECONDS);
+
+        sink.awaitApplyCount(2, 5, TimeUnit.SECONDS);
+        assertEquals(2, sink.getApplyCount());
+    }
+
+    @Test
+    public void synchronizerUsesTheSteadyStateFallbackTimeoutAfterDataIsApplied() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+        ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers = ImmutableList.of(
+            () -> new MockInitializer(CompletableFuture.completedFuture(
+                FDv2SourceResult.changeSet(makeChangeSet(true), null)))
+        );
+        BlockingQueue<FDv2SourceResult> firstSyncResults = new LinkedBlockingQueue<>();
+        firstSyncResults.add(makeInterruptedResult());
+        BlockingQueue<Long> buildTimes = new LinkedBlockingQueue<>();
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> {
+                buildTimes.offer(System.nanoTime());
+                return new MockQueuedSynchronizer(firstSyncResults);
+            },
+            () -> {
+                buildTimes.offer(System.nanoTime());
+                return new MockQueuedSynchronizer(new LinkedBlockingQueue<>());
+            }
+        );
+
+        FDv2DataSource dataSource = new FDv2DataSource(initializers, synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
+            /* fallbackTimeout= */ Duration.ofSeconds(1),
+            /* initializationFallbackTimeout= */ Duration.ofMillis(100),
+            /* recoveryTimeout= */ Duration.ofMinutes(5),
+            /* parkInitialDelay= */ Duration.ofMinutes(5),
+            /* parkMaxDelay= */ Duration.ofHours(1),
+            /* failoverDelay= */ Duration.ofMillis(10),
+            /* defaultFDv1FallbackTTL= */ Duration.ofHours(1));
+        resourcesToClose.add(dataSource);
+
+        // Start after the initializer applies data. The primary reports an interruption and sends nothing else.
+        dataSource.start().get(5, TimeUnit.SECONDS);
+
+        // The primary falls back after the steady-state fallback timeout, not the initialization one.
+        Long primaryBuilt = buildTimes.poll(5, TimeUnit.SECONDS);
+        Long fallbackBuilt = buildTimes.poll(5, TimeUnit.SECONDS);
+        assertNotNull(primaryBuilt);
+        assertNotNull(fallbackBuilt);
+        assertTrue(fallbackBuilt - primaryBuilt >= Duration.ofSeconds(1).toNanos());
+    }
+
+    @Test
+    public void nextSynchronizerUsesTheSteadyStateFallbackTimeoutAfterASynchronizerAppliesData() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+        BlockingQueue<FDv2SourceResult> primaryResults = new LinkedBlockingQueue<>();
+        primaryResults.add(FDv2SourceResult.changeSet(makeChangeSet(true), null));
+        primaryResults.add(makeInterruptedResult());
+        BlockingQueue<FDv2SourceResult> fallbackResults = new LinkedBlockingQueue<>();
+        fallbackResults.add(makeInterruptedResult());
+        BlockingQueue<Long> buildTimes = new LinkedBlockingQueue<>();
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> {
+                buildTimes.offer(System.nanoTime());
+                return new MockQueuedSynchronizer(primaryResults);
+            },
+            () -> {
+                buildTimes.offer(System.nanoTime());
+                return new MockQueuedSynchronizer(fallbackResults);
+            }
+        );
+
+        FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
+            /* fallbackTimeout= */ Duration.ofSeconds(1),
+            /* initializationFallbackTimeout= */ Duration.ofMillis(100),
+            /* recoveryTimeout= */ Duration.ofMinutes(5),
+            /* parkInitialDelay= */ Duration.ofMinutes(5),
+            /* parkMaxDelay= */ Duration.ofHours(1),
+            /* failoverDelay= */ Duration.ofMillis(10),
+            /* defaultFDv1FallbackTTL= */ Duration.ofHours(1));
+        resourcesToClose.add(dataSource);
+
+        // The primary applies data and then reports an interruption, so it falls back to the fallback synchronizer.
+        dataSource.start().get(5, TimeUnit.SECONDS);
+
+        // The fallback synchronizer reports an interruption. It falls back to the primary after the steady-state
+        // fallback timeout, not the initialization one.
+        Long primaryBuilt = buildTimes.poll(5, TimeUnit.SECONDS);
+        Long fallbackBuilt = buildTimes.poll(5, TimeUnit.SECONDS);
+        Long primaryRebuilt = buildTimes.poll(5, TimeUnit.SECONDS);
+        assertNotNull(primaryBuilt);
+        assertNotNull(fallbackBuilt);
+        assertNotNull(primaryRebuilt);
+        assertTrue(primaryRebuilt - fallbackBuilt >= Duration.ofSeconds(1).toNanos());
+    }
+
+    // ============================================================================
     // Source Parking
     // ============================================================================
 

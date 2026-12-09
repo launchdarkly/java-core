@@ -28,7 +28,8 @@ class FDv2DataSource implements DataSource {
     private static final Duration DEFAULT_FALLBACK_TIMEOUT = Duration.ofMinutes(2);
 
     /**
-     * Default time a synchronizer may run without data, while the data system has none, before it falls back.
+     * Default fallback timeout of 10 seconds while no data has been applied. It runs from the start of
+     * each synchronizer.
      */
     private static final Duration DEFAULT_INITIALIZATION_FALLBACK_TIMEOUT = Duration.ofSeconds(10);
 
@@ -82,6 +83,11 @@ class FDv2DataSource implements DataSource {
     private final LDLogger logger;
 
     private volatile boolean closed = false;
+
+    /**
+     * True after the store accepts data from an initializer or a synchronizer. Only the run thread uses it.
+     */
+    private boolean dataApplied = false;
 
     /**
      * Released when the data source is closed.
@@ -242,7 +248,9 @@ class FDv2DataSource implements DataSource {
                     DataSourceStatusProvider.ErrorInfo fallbackErrorInfo = null;
                     switch (result.getResultType()) {
                         case CHANGE_SET:
-                            dataSourceUpdates.apply(result.getChangeSet());
+                            if (dataSourceUpdates.apply(result.getChangeSet())) {
+                                dataApplied = true;
+                            }
                             anyDataReceived = true;
                             logger.info("Initialized via '{}'.", initializerName);
                             if (!result.getChangeSet().getSelector().isEmpty()) {
@@ -366,11 +374,10 @@ class FDv2DataSource implements DataSource {
                     boolean canFallBack = sourceManager.getAvailableSynchronizerCount() > 1;
                     boolean canRecover = sourceManager.getAvailableSynchronizerCount() > 1 && !sourceManager.isPrimeSynchronizer();
                     MonotonicTime recoveryTime = canRecover ? MonotonicTime.now().plus(recoveryTimeout) : null;
-                    MonotonicTime fallbackTime = null;
-                    // Until the data system has data, fall back if this synchronizer sends none in time.
-                    if (canFallBack && !isInitialized()) {
-                        fallbackTime = MonotonicTime.now().plus(initializationFallbackTimeout);
-                    }
+                    // Until the store accepts data, a synchronizer that sends nothing falls back after the
+                    // initialization fallback timeout. A silent synchronizer can report no status for a long time.
+                    MonotonicTime fallbackTime = canFallBack && !dataApplied
+                            ? MonotonicTime.now().plus(initializationFallbackTimeout) : null;
                     // True once the loop has seen the deadline pass.
                     boolean recoveryMet = false;
                     boolean fallbackMet = false;
@@ -406,7 +413,9 @@ class FDv2DataSource implements DataSource {
                                         // The synchronizer is healthy, so it no longer needs to fall back.
                                         fallbackTime = null;
                                         fallbackMet = false;
-                                        dataSourceUpdates.apply(result.getChangeSet());
+                                        if (dataSourceUpdates.apply(result.getChangeSet())) {
+                                            dataApplied = true;
+                                        }
                                         dataSourceUpdates.updateStatus(DataSourceStatusProvider.State.VALID, null);
                                         // This could have been completed by any data source. But if it has not been completed before
                                         // now, then we complete it.
