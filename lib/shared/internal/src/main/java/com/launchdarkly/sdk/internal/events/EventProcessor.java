@@ -23,17 +23,22 @@ public interface EventProcessor {
   void flushBlocking();
 
   /**
-   * Flushes and blocks until the events buffered before this call have been delivered, or until the
+   * Flushes and blocks until the events buffered before this call have been sent, or until the
    * timeout elapses. Unlike {@link #flushBlocking()}, which returns once the flush has been handed to
    * a delivery thread, this waits for every delivery in progress to finish, so it suits an
    * application that is about to exit.
+   * <p>
+   * A delivery counts as finished whatever its result: a batch that the service rejected, that could
+   * not be sent because of a network error, or that was discarded because event delivery is cooling
+   * down, has still finished. While the event processor is offline it sends nothing, so this returns
+   * false straight away.
    * <p>
    * The default implementation calls {@link #flushBlocking()} and returns true, for implementations
    * that predate this method.
    *
    * @param timeoutMillis the longest time to wait, in milliseconds; zero or less means don't wait
-   * @return true if delivery finished in time, false if the timeout elapsed first or the event
-   *   processor was closed
+   * @return true if delivery finished in time, false if the timeout elapsed first, the event
+   *   processor is offline, or it was closed
    */
   default boolean flushBlocking(long timeoutMillis) {
     flushBlocking();

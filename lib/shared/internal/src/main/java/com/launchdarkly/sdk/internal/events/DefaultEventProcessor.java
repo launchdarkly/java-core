@@ -137,18 +137,30 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       return false;
     }
     long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeoutMillis));
-    // First let any delivery in progress finish, so the flush below finds a free worker instead of
-    // being skipped because they are all busy.
-    if (!dispatcher.waitUntilAllFlushWorkersInactive(deadline)) {
-      return false;
+    while (true) {
+      // COVERAGE: the inbox being full, or the dispatcher not reaching the message in time, can't be
+      // caused reliably in tests.
+      EventProcessorMessage message = new EventProcessorMessage(MessageType.FLUSH, null, true);
+      if (!postToChannel(message) || !message.waitForCompletion(deadline)) {
+        return false;
+      }
+      switch (message.flushOutcome) {
+      case NOT_SENT:
+        // Offline, or shut down: the buffered events are still here and nothing is delivering them.
+        return false;
+      case SKIPPED_BUSY:
+        // Every worker was busy and the payload queue was full, so the dispatcher kept the events.
+        // Wait for those deliveries to finish, then flush again.
+        if (!dispatcher.waitUntilAllFlushWorkersInactive(deadline)) {
+          return false;
+        }
+        continue;
+      default:
+        // The dispatcher counts a dispatched payload as busy before it completes the FLUSH message,
+        // so this wait cannot miss the delivery it started, and it also covers earlier deliveries.
+        return dispatcher.waitUntilAllFlushWorkersInactive(deadline);
+      }
     }
-    // The dispatcher counts the payload as busy before it completes the FLUSH message, so once the
-    // message is done the wait below cannot miss the delivery it started.
-    // COVERAGE: the inbox being full, or the dispatcher not reaching the message in time, can't be
-    // caused reliably in tests.
-    EventProcessorMessage message = new EventProcessorMessage(MessageType.FLUSH, null, true);
-    boolean flushed = postToChannel(message) && message.waitForCompletion(deadline);
-    return flushed && dispatcher.waitUntilAllFlushWorkersInactive(deadline);
   }
 
   @Override
@@ -286,10 +298,23 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     SHUTDOWN
   }
 
+  // What the dispatcher did with a FLUSH message, which flushBlocking(long) needs to know.
+  private static enum FlushOutcome {
+    // The events were handed to a worker, or there were none, or a cooldown window discarded them.
+    HANDLED,
+    // Every worker was busy and the payload queue was full, so the events were kept for later.
+    SKIPPED_BUSY,
+    // The event processor is offline or shut down, so nothing was sent.
+    NOT_SENT
+  }
+
   private static final class EventProcessorMessage {
     private final MessageType type;
     private final Event event;
     private final Semaphore reply;
+    // Set by the dispatcher for a FLUSH message before it completes the message. Releasing the reply
+    // semaphore publishes it to the waiting thread.
+    private volatile FlushOutcome flushOutcome = FlushOutcome.HANDLED;
 
     private EventProcessorMessage(MessageType type, Event event, boolean sync) {
       this.type = type;
@@ -471,9 +496,7 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
               processEvent(message.event, outbox);
               break;
             case FLUSH:
-              if (!offline.get()) {
-                triggerFlush(outbox, payloadQueue);
-              }
+              message.flushOutcome = offline.get() ? FlushOutcome.NOT_SENT : triggerFlush(outbox, payloadQueue);
               break;
             case FLUSH_USERS:
               if (contextDeduplicator != null) {
@@ -654,9 +677,9 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       return false;
     }
 
-    private void triggerFlush(EventBuffer outbox, BlockingQueue<FlushPayload> payloadQueue) {
+    private FlushOutcome triggerFlush(EventBuffer outbox, BlockingQueue<FlushPayload> payloadQueue) {
       if (disabled.get()) {
-        return;
+        return FlushOutcome.NOT_SENT;
       }
       // The cooldown check and the token issue are one atomic step, so a window opening
       // concurrently on a worker thread either diverts this flush to the discard path or makes
@@ -664,10 +687,10 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       DeliveryCooldownTracker.WindowToken token = cooldown.beginDeliveryUnlessInCooldown();
       if (token == null) {
         discardPayloadInCooldown(outbox);
-        return;
+        return FlushOutcome.HANDLED;
       }
       if (outbox.isEmpty()) {
-        return;
+        return FlushOutcome.HANDLED;
       }
       FlushPayload payload = outbox.getPayload(token);
       if (diagnosticStore != null) {
@@ -684,6 +707,7 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       if (payloadQueue.offer(payload)) {
         // These events now belong to the next available flush worker, so drop them from our state
         outbox.clear();
+        return FlushOutcome.HANDLED;
       } else {
         logger.debug("Skipped flushing because all workers are busy");
         // All the workers are busy so we can't flush now; keep the events in our state
@@ -692,6 +716,7 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
           busyFlushWorkersCount.decrementAndGet();
           busyFlushWorkersCount.notifyAll(); // there can be more than one waiter
         }
+        return FlushOutcome.SKIPPED_BUSY;
       }
     }
     

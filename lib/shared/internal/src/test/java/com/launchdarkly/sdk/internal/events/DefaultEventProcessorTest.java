@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -473,6 +474,41 @@ public class DefaultEventProcessorTest extends BaseEventTest {
     try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es))) {
       assertTrue(ep.flushBlocking(5000));
       es.expectNoRequests(50);
+    }
+  }
+
+  @Test
+  public void flushBlockingWithTimeoutReturnsFalseWhenOffline() throws Exception {
+    MockEventSender es = new MockEventSender();
+    try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es).initiallyOffline(true))) {
+      ep.sendEvent(identifyEvent(user));
+      long start = System.nanoTime();
+      assertFalse(ep.flushBlocking(5000));
+      // It reports the events as unsent straight away rather than waiting out the timeout.
+      assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 2500);
+      es.expectNoRequests(50);
+    }
+  }
+
+  @Test
+  public void flushBlockingWithTimeoutFlushesAgainWhenAllWorkersWereBusy() throws Exception {
+    GatedEventSender es = new GatedEventSender();
+    try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es).eventSendingThreadPoolSize(1))) {
+      // The only worker is stuck on the first batch, and the second batch fills the payload queue.
+      ep.sendEvent(identifyEvent(user));
+      ep.flushAsync();
+      assertTrue(es.entered.await(5, TimeUnit.SECONDS));
+      ep.sendEvent(identifyEvent(user));
+      ep.flushBlocking(); // returns once the second batch is in the payload queue
+      // So the timed flush of this third batch finds every worker busy and has to try again.
+      ep.sendEvent(identifyEvent(user));
+      FutureTask<Boolean> flush = new FutureTask<>(() -> ep.flushBlocking(5000));
+      new Thread(flush).start();
+      Thread.sleep(100);
+      assertFalse(flush.isDone()); // waiting for the busy worker, not reporting success
+      es.release.countDown();
+      assertTrue(flush.get(5, TimeUnit.SECONDS));
+      assertEquals(3, es.delivered.get()); // the third batch was delivered too
     }
   }
 
