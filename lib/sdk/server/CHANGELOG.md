@@ -2,6 +2,14 @@
 
 All notable changes to the LaunchDarkly Java SDK will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [7.20.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.20.0...launchdarkly-java-server-sdk-7.20.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* cache FDv2 polling ETags after parsing ([#306](https://github.com/launchdarkly/java-core/issues/306)) ([96f0e86](https://github.com/launchdarkly/java-core/commit/96f0e86f2c71a9fcbb08e08649279ab84e4a8c9d))
+* Fall back from an FDv2 synchronizer that sends no data while the data system has none ([#304](https://github.com/launchdarkly/java-core/issues/304)) ([e35e5ca](https://github.com/launchdarkly/java-core/commit/e35e5ca36da0d4a40ea16619962dcfee593ebf64))
+
 ## [7.20.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.2...launchdarkly-java-server-sdk-7.20.0) (2026-12-03)
 
 
