@@ -9,11 +9,6 @@ on:
         description: 'Branch to run contract tests on'
         required: false
         default: ''
-      test_slack_notification:
-        description: 'Also send a test Slack notification (to verify Slack integration)'
-        required: false
-        type: boolean
-        default: false
 
 jobs:
   nightly-contract-tests:
@@ -108,33 +103,3 @@ jobs:
         with:
           token: ${{ secrets.SLACK_APP_TOKEN }}
           channel: "#sdks-java"
-
-  test-slack-notification:
-    runs-on: ubuntu-latest
-    if: ${{ inputs.test_slack_notification == true || inputs.test_slack_notification == 'true' }}
-    steps:
-      - name: Send test Slack notification
-        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
-        with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          payload: |
-            {
-              "blocks": [
-                {
-                  "type": "section",
-                  "text": {
-                    "type": "mrkdwn",
-                    "text": ":white_check_mark: *Nightly Contract Tests – Slack test*\nThis is a test notification to verify Slack integration is working. Triggered manually from the Nightly Contract Tests workflow."
-                  },
-                  "accessory": {
-                    "type": "button",
-                    "text": {
-                      "type": "plain_text",
-                      "text": "View workflow run"
-                    },
-                    "url": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-                  }
-                }
-              ]
-            }
