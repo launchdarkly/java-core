@@ -587,18 +587,111 @@ public class DefaultEventProcessorTest extends BaseEventTest {
   }
 
   @Test
-  public void defaultFlushBlockingWithTimeoutCallsFlushBlocking() {
-    AtomicInteger calls = new AtomicInteger();
-    EventProcessor ep = new EventProcessor() {
-      public void sendEvent(Event e) {}
-      public void flushAsync() {}
-      public void flushBlocking() {
-        calls.incrementAndGet();
+  public void flushBlockingWithTimeoutReturnsFalseWhenTheServiceRefusesTheEvents() throws Exception {
+    MockEventSender es = new MockEventSender();
+    es.result = EventSender.Result.failure();
+    try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es))) {
+      ep.sendEvent(identifyEvent(user));
+      assertFalse(ep.flushBlocking(5000));
+      es.awaitAnalytics();
+      // That loss was told to the call it happened to, so the next call is not told of it again.
+      es.result = EventSender.Result.success(null);
+      assertTrue(ep.flushBlocking(5000));
+    }
+  }
+
+  @Test
+  public void flushBlockingWithTimeoutIsToldOfALossOnADeliveryNobodyWaitedFor() throws Exception {
+    MockEventSender es = new MockEventSender();
+    es.result = EventSender.Result.failure();
+    try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es))) {
+      ep.sendEvent(identifyEvent(user));
+      ep.flushAsync();
+      es.awaitAnalytics();
+      ep.waitUntilInactive();
+      es.result = EventSender.Result.success(null);
+      // Nothing is left to send, but events recorded before this call were lost.
+      assertFalse(ep.flushBlocking(5000));
+      // Each loss is told once.
+      assertTrue(ep.flushBlocking(5000));
+    }
+  }
+
+  @Test
+  public void flushBlockingWithTimeoutIsNotToldOfALossAfterItReturned() throws Exception {
+    MockEventSender es = new MockEventSender();
+    try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es))) {
+      ep.sendEvent(identifyEvent(user));
+      assertTrue(ep.flushBlocking(5000));
+      es.awaitAnalytics();
+      // A later loss is for the next call.
+      es.result = EventSender.Result.failure();
+      ep.sendEvent(identifyEvent(user));
+      assertFalse(ep.flushBlocking(5000));
+    }
+  }
+
+  @Test
+  public void flushBlockingWithTimeoutReturnsFalseWhenGoingOfflineWhileItWaits() throws Exception {
+    GatedEventSender es = new GatedEventSender();
+    try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es).eventSendingThreadPoolSize(1))) {
+      try {
+        // The only worker is stuck on the first batch, and the second batch fills the payload queue,
+        // so the third batch stays in the buffer.
+        ep.sendEvent(identifyEvent(user));
+        ep.flushAsync();
+        assertTrue(es.entered.await(5, TimeUnit.SECONDS));
+        ep.sendEvent(identifyEvent(user));
+        ep.flushBlocking();
+        ep.sendEvent(identifyEvent(user));
+        FutureTask<Boolean> flush = new FutureTask<>(() -> ep.flushBlocking(10000));
+        new Thread(flush).start();
+        Thread.sleep(100);
+        assertFalse(flush.isDone());
+        ep.setOffline(true);
+        // The third batch can't be sent now, so the call is answered without waiting out its timeout,
+        // once the deliveries it was also waiting for have finished.
+        es.release.countDown();
+        assertFalse(flush.get(5, TimeUnit.SECONDS));
+      } finally {
+        es.release.countDown();
       }
-      public void setInBackground(boolean inBackground) {}
-      public void setOffline(boolean offline) {}
-    };
-    assertTrue(ep.flushBlocking(10));
-    assertEquals(1, calls.get());
+    }
+  }
+
+  @Test
+  public void flushBlockingWithTheLongestTimeoutStillWaits() throws Exception {
+    MockEventSender es = new MockEventSender();
+    try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es))) {
+      ep.sendEvent(identifyEvent(user));
+      // The timeout must not overflow into one that has already passed.
+      assertTrue(ep.flushBlocking(Long.MAX_VALUE));
+      es.awaitAnalytics();
+    }
+  }
+
+  @Test
+  public void flushBlockingWithTimeoutsFromManyThreadsAreAllAnswered() throws Exception {
+    MockEventSender es = new MockEventSender();
+    try (DefaultEventProcessor ep = makeEventProcessor(baseConfig(es).eventSendingThreadPoolSize(2))) {
+      int threads = 8;
+      List<FutureTask<Boolean>> flushes = new java.util.ArrayList<>();
+      for (int i = 0; i < threads; i++) {
+        FutureTask<Boolean> flush = new FutureTask<>(() -> {
+          for (int j = 0; j < 20; j++) {
+            ep.sendEvent(identifyEvent(user));
+            if (!ep.flushBlocking(5000)) {
+              return false;
+            }
+          }
+          return true;
+        });
+        flushes.add(flush);
+        new Thread(flush).start();
+      }
+      for (FutureTask<Boolean> flush : flushes) {
+        assertTrue(flush.get(30, TimeUnit.SECONDS));
+      }
+    }
   }
 }

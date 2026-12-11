@@ -23,28 +23,27 @@ public interface EventProcessor {
   void flushBlocking();
 
   /**
-   * Flushes and blocks until the events buffered before this call have been sent, or until the
+   * Flushes and blocks until the events buffered before this call have been delivered, or until the
    * timeout elapses. Unlike {@link #flushBlocking()}, which returns once the flush has been handed to
-   * a delivery thread, this waits for every delivery in progress to finish, so it suits an
+   * a delivery thread, this waits for the delivery of those events to finish, so it suits an
    * application that is about to exit.
    * <p>
-   * A delivery counts as finished whatever its result: a batch that the service rejected, that could
-   * not be sent because of a network error, or that was discarded because event delivery is cooling
-   * down, has still finished. While the event processor is offline it sends nothing, so this returns
-   * false straight away.
+   * It returns true only if those events were delivered, or there were none to deliver. It returns
+   * false if the timeout elapsed first, if the event processor is offline or closed, if the service
+   * did not accept a batch carrying those events, or if events recorded since the last call that
+   * returned were lost on the way: a batch rejected, not sent because of a network error, or
+   * discarded because event delivery is cooling down. Each such loss makes one call return false,
+   * the first to finish waiting after it. Events dropped because the event buffer was full are not
+   * counted as lost.
    * <p>
-   * The default implementation calls {@link #flushBlocking()} and returns true, for implementations
-   * that predate this method.
+   * A false result from the timeout does not mean the events were not sent: their delivery carries
+   * on, so a caller that sends them again on false can cause duplicates.
    *
    * @param timeoutMillis the longest time to wait, in milliseconds; zero or less means don't wait
-   * @return true if delivery finished in time, false if the timeout elapsed first, the event
-   *   processor is offline, or it was closed
+   * @return true if the events were delivered in time, false otherwise
    */
-  default boolean flushBlocking(long timeoutMillis) {
-    flushBlocking();
-    return true;
-  }
-  
+  boolean flushBlocking(long timeoutMillis);
+
   /**
    * Tells the event processor whether we should be in background mode. This is only applicable in the client-side
    * (Android) SDK. In background mode, events mostly work the same but we do not send any periodic diagnostic events.

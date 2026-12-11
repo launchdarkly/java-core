@@ -14,9 +14,12 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -97,8 +100,8 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
         closed,
         logger
         );
-    // We communicate with the dispatcher through the inbox queue; the reference is kept only so that
-    // flushBlocking(long) can wait for its delivery threads.
+    // We communicate with the dispatcher through the inbox queue. The reference is kept only so that
+    // flushBlocking(long) can read and claim its count of lost deliveries.
 
     // Decide whether to start scheduled tasks that depend on the background/offline state.
     updateScheduledTasks(eventsConfig.initiallyInBackground, eventsConfig.initiallyOffline);
@@ -133,36 +136,25 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
 
   @Override
   public boolean flushBlocking(long timeoutMillis) {
+    long startNanos = System.nanoTime();
+    long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeoutMillis));
     if (closed.get()) {
       return false;
     }
-    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeoutMillis));
-    while (true) {
-      // COVERAGE: the inbox being full, or the dispatcher not reaching the message in time, can't be
-      // caused reliably in tests.
-      EventProcessorMessage message = new EventProcessorMessage(MessageType.FLUSH, null, true);
-      if (!postToChannel(message) || !message.waitForCompletion(deadline)) {
-        return false;
-      }
-      switch (message.flushOutcome) {
-      case NOT_SENT:
-        // Offline, or shut down: the buffered events are still here and nothing is delivering them.
-        return false;
-      case SKIPPED_BUSY:
-        // Every worker was busy and the payload queue was full, so the dispatcher kept the events.
-        // The queue has room again once one of those deliveries finishes and its worker takes the
-        // queued payload, so wait for one fewer busy worker, not for all of them, then flush again.
-        // If the queue is still full by then, this goes round again with the lower count.
-        if (!dispatcher.waitUntilFewerFlushWorkersBusyThan(message.busyFlushWorkersAtSkip, deadline)) {
-          return false;
-        }
-        continue;
-      default:
-        // The dispatcher counts a dispatched payload as busy before it completes the FLUSH message,
-        // so this wait cannot miss the delivery it started, and it also covers earlier deliveries.
-        return dispatcher.waitUntilAllFlushWorkersInactive(deadline);
-      }
+    // Taken before the flush is posted, so that any loss counted after this is either on a delivery
+    // this call waits for, or after the call.
+    FlushWaiter waiter = new FlushWaiter(dispatcher.lostDeliveries.get());
+    if (!postToChannel(new EventProcessorMessage(MessageType.FLUSH, waiter))) {
+      return false; // COVERAGE: the inbox being full can't be caused reliably in tests
     }
+    if (!waiter.await(startNanos, timeoutNanos)) {
+      return false;
+    }
+    // Every loss counted up to the call, or by a delivery this call waited for, is now told, to this
+    // call unless another call has already claimed it.
+    long claimTo = Math.max(waiter.lossMarkAtCall, waiter.lastLossMark());
+    long claimedBefore = dispatcher.claimedLostDeliveries.getAndAccumulate(claimTo, Math::max);
+    return !waiter.failed() && claimedBefore >= waiter.lossMarkAtCall;
   }
 
   @Override
@@ -184,6 +176,11 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
         return;
       }
       updateScheduledTasks(inBackground.get(), offline);
+      if (offline && !closed.get()) {
+        // A flush while offline sends nothing, but it answers any flushBlocking(long) call still
+        // waiting for buffered events, which can't now be delivered.
+        postMessageAsync(MessageType.FLUSH, null);
+      }
     }
   }
   
@@ -300,45 +297,31 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     SHUTDOWN
   }
 
-  // What the dispatcher did with a FLUSH message, which flushBlocking(long) needs to know.
-  private static enum FlushOutcome {
-    // The events were handed to a worker, or there were none, or a cooldown window discarded them.
-    HANDLED,
-    // Every worker was busy and the payload queue was full, so the events were kept for later.
-    SKIPPED_BUSY,
-    // The event processor is offline or shut down, so nothing was sent.
-    NOT_SENT
-  }
-
   private static final class EventProcessorMessage {
     private final MessageType type;
     private final Event event;
     private final Semaphore reply;
-    // Set by the dispatcher for a FLUSH message before it completes the message. Releasing the reply
-    // semaphore publishes it to the waiting thread.
-    private volatile FlushOutcome flushOutcome = FlushOutcome.HANDLED;
-    // For a SKIPPED_BUSY outcome, how many flush workers were busy, counting the queued payload.
-    private volatile int busyFlushWorkersAtSkip;
+    // For a FLUSH posted by flushBlocking(long), the waiter that the dispatcher carries into the
+    // pipeline. It is answered by the deliveries, not by completed().
+    private final FlushWaiter waiter;
 
     private EventProcessorMessage(MessageType type, Event event, boolean sync) {
       this.type = type;
       this.event = event;
       reply = sync ? new Semaphore(0) : null;
+      waiter = null;
+    }
+
+    private EventProcessorMessage(MessageType type, FlushWaiter waiter) {
+      this.type = type;
+      this.event = null;
+      reply = null;
+      this.waiter = waiter;
     }
 
     void completed() {
       if (reply != null) {
         reply.release();
-      }
-    }
-
-    // Returns false if the deadline (a System.nanoTime value) passes first.
-    boolean waitForCompletion(long deadlineNanos) {
-      while (true) {
-        try {
-          return reply.tryAcquire(Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
-        } catch (InterruptedException ex) { // COVERAGE: there is no way to make this happen from test code.
-        }
       }
     }
 
@@ -365,6 +348,69 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
   }
 
   /**
+   * Follows one flushBlocking(long) call through the event pipeline. It is made of parts: one for the
+   * events the call covers that are still in the dispatcher's buffer, and one for each delivery that
+   * carries any of them. The call is answered when every part is done. The buffer part passes to the
+   * delivery that takes those events, so it stays open while a flush is skipped because every worker
+   * is busy, and the next flush carries it on.
+   */
+  static final class FlushWaiter {
+    // The count of lost deliveries when the call was made.
+    final long lossMarkAtCall;
+    private final AtomicInteger parts = new AtomicInteger(1); // the buffer part
+    private final AtomicLong lastLossMark = new AtomicLong(0);
+    private final Semaphore done = new Semaphore(0);
+    // Written before a part is marked done; the release of done publishes it to the waiting thread.
+    private volatile boolean failed;
+
+    FlushWaiter(long lossMarkAtCall) {
+      this.lossMarkAtCall = lossMarkAtCall;
+    }
+
+    // Called before the part's work can finish, so the count cannot reach zero early.
+    void addPart() {
+      parts.incrementAndGet();
+    }
+
+    void partDone() {
+      if (parts.decrementAndGet() == 0) {
+        done.release();
+      }
+    }
+
+    // The part's events were lost; lossMark is the lost-delivery count that the loss made.
+    void partLost(long lossMark) {
+      lastLossMark.accumulateAndGet(lossMark, Math::max);
+      partFailed();
+    }
+
+    // The part's events can't be delivered now, but they were not lost: they are kept for later.
+    void partFailed() {
+      failed = true;
+      partDone();
+    }
+
+    boolean failed() {
+      return failed;
+    }
+
+    long lastLossMark() {
+      return lastLossMark.get();
+    }
+
+    // Returns false if the timeout passes first, or if the thread is interrupted.
+    boolean await(long startNanos, long timeoutNanos) {
+      try {
+        return done.tryAcquire(Math.max(0, timeoutNanos - (System.nanoTime() - startNanos)),
+            TimeUnit.NANOSECONDS);
+      } catch (InterruptedException e) { // COVERAGE: there is no way to make this happen from test code.
+        Thread.currentThread().interrupt();
+        return false;
+      }
+    }
+  }
+
+  /**
    * Takes messages from the input queue, updating the event buffer and summary counters
    * on its own thread.
    */
@@ -378,9 +424,19 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     private final AtomicBoolean closed;
     private final List<SendEventsTask> flushWorkers;
     private final AtomicInteger busyFlushWorkersCount;
-    // The busy-worker count when triggerFlush last found the payload queue full. Only the dispatcher
-    // thread reads or writes it.
-    private int busyFlushWorkersAtLastSkip;
+    // Payloads handed to the workers whose delivery has not finished, so a flushBlocking(long) call
+    // can wait for the events it covers that have already left the buffer.
+    private final Set<FlushPayload> deliveriesInProgress = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // The flushBlocking(long) calls whose events are still in the buffer. Only the dispatcher thread
+    // uses it, except after the dispatcher thread has died.
+    private final List<FlushWaiter> waitersOnBuffer = new ArrayList<>();
+    // Set when a flush with waiters was skipped because every worker was busy, so the worker that
+    // makes room asks for another flush rather than leaving the waiters to the next scheduled one.
+    private final AtomicBoolean flushWhenWorkerFree = new AtomicBoolean(false);
+    // Analytics deliveries whose events were lost, and how many of those losses a flushBlocking(long)
+    // call has been told of.
+    final AtomicLong lostDeliveries = new AtomicLong(0);
+    final AtomicLong claimedLostDeliveries = new AtomicLong(0);
     private final AtomicLong lastKnownPastTime = new AtomicLong(0);
     private final AtomicBoolean disabled = new AtomicBoolean(false);
     private final DeliveryCooldownTracker cooldown;
@@ -444,11 +500,10 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       mainThread.start();
 
       flushWorkers = new ArrayList<>();
-      EventResponseListener listener = this::handleResponse;
       for (int i = 0; i < eventsConfig.eventSendingThreadPoolSize; i++) {
         SendEventsTask task = new SendEventsTask(
             eventsConfig,
-            listener,
+            this,
             payloadQueue,
             busyFlushWorkersCount,
             threadFactory,
@@ -477,8 +532,12 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       List<EventProcessorMessage> messages = new ArrayList<EventProcessorMessage>();
       inbox.drainTo(messages);
       for (EventProcessorMessage m: messages) {
+        if (m.waiter != null) {
+          m.waiter.partFailed();
+        }
         m.completed();
-      }  
+      }
+      failWaitersOnBuffer();
     }
     
     /**
@@ -503,8 +562,16 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
               processEvent(message.event, outbox);
               break;
             case FLUSH:
-              message.flushOutcome = offline.get() ? FlushOutcome.NOT_SENT : triggerFlush(outbox, payloadQueue);
-              message.busyFlushWorkersAtSkip = busyFlushWorkersAtLastSkip;
+              if (message.waiter != null) {
+                waitForDeliveriesInProgress(message.waiter);
+                waitersOnBuffer.add(message.waiter);
+              }
+              if (offline.get() || disabled.get()) {
+                // Nothing delivers while offline, so no waiter can be answered with a delivery.
+                failWaitersOnBuffer();
+              } else {
+                triggerFlush(outbox, payloadQueue);
+              }
               break;
             case FLUSH_USERS:
               if (contextDeduplicator != null) {
@@ -553,6 +620,7 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     private void doShutdown() {
       waitUntilAllFlushWorkersInactive();
       disabled.set(true); // In case there are any more messages, we want to ignore them
+      failWaitersOnBuffer();
       for (SendEventsTask task: flushWorkers) {
         task.stop();
       }
@@ -578,27 +646,48 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       }
     }
 
-    // Returns false if the deadline (a System.nanoTime value) passes before the workers are idle.
-    boolean waitUntilAllFlushWorkersInactive(long deadlineNanos) {
-      return waitUntilFewerFlushWorkersBusyThan(1, deadlineNanos);
+    // Adds a part to the waiter for each delivery already handed to the workers, since those may
+    // carry events recorded before the call. A delivery that finishes first has nothing to wait for.
+    private void waitForDeliveriesInProgress(FlushWaiter waiter) {
+      for (FlushPayload payload : deliveriesInProgress) {
+        payload.addWaiter(waiter);
+      }
     }
 
-    // Returns false if the deadline (a System.nanoTime value) passes before fewer than limit flush
-    // workers are busy. A limit below 1 is treated as 1, so this cannot wait for an impossible count.
-    boolean waitUntilFewerFlushWorkersBusyThan(int limit, long deadlineNanos) {
-      int atLeast = Math.max(1, limit);
-      synchronized(busyFlushWorkersCount) {
-        while (busyFlushWorkersCount.get() >= atLeast) {
-          long remaining = deadlineNanos - System.nanoTime();
-          if (remaining <= 0) {
-            return false;
-          }
-          try {
-            TimeUnit.NANOSECONDS.timedWait(busyFlushWorkersCount, remaining);
-          } catch (InterruptedException e) {} // COVERAGE: there is no way to cause this condition in tests
-        }
-        return true;
+    private void failWaitersOnBuffer() {
+      for (FlushWaiter waiter : waitersOnBuffer) {
+        waiter.partFailed();
       }
+      waitersOnBuffer.clear();
+    }
+
+    private void answerWaitersOnBuffer() {
+      for (FlushWaiter waiter : waitersOnBuffer) {
+        waiter.partDone();
+      }
+      waitersOnBuffer.clear();
+    }
+
+    private void loseWaitersOnBuffer(long lossMark) {
+      for (FlushWaiter waiter : waitersOnBuffer) {
+        waiter.partLost(lossMark);
+      }
+      waitersOnBuffer.clear();
+    }
+
+    // Called by a worker when it takes a payload, which leaves room in the payload queue.
+    void onPayloadTaken() {
+      if (flushWhenWorkerFree.getAndSet(false)) {
+        // COVERAGE: the inbox being full can't be caused reliably in tests
+        inbox.offer(new EventProcessorMessage(MessageType.FLUSH, null, false));
+      }
+    }
+
+    // Called by a worker when a delivery finishes, however it ends.
+    void onDeliveryFinished(FlushPayload payload, boolean delivered) {
+      long lossMark = delivered ? 0 : lostDeliveries.incrementAndGet();
+      deliveriesInProgress.remove(payload);
+      payload.finish(delivered, lossMark);
     }
 
     private void processEvent(Event e, EventBuffer outbox) {
@@ -692,9 +781,10 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       return false;
     }
 
-    private FlushOutcome triggerFlush(EventBuffer outbox, BlockingQueue<FlushPayload> payloadQueue) {
+    private void triggerFlush(EventBuffer outbox, BlockingQueue<FlushPayload> payloadQueue) {
       if (disabled.get()) {
-        return FlushOutcome.NOT_SENT;
+        failWaitersOnBuffer(); // COVERAGE: the caller checks this first, so it can't happen in tests
+        return;
       }
       // The cooldown check and the token issue are one atomic step, so a window opening
       // concurrently on a worker thread either diverts this flush to the discard path or makes
@@ -702,10 +792,11 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       DeliveryCooldownTracker.WindowToken token = cooldown.beginDeliveryUnlessInCooldown();
       if (token == null) {
         discardPayloadInCooldown(outbox);
-        return FlushOutcome.HANDLED;
+        return;
       }
       if (outbox.isEmpty()) {
-        return FlushOutcome.HANDLED;
+        answerWaitersOnBuffer();
+        return;
       }
       FlushPayload payload = outbox.getPayload(token);
       if (diagnosticStore != null) {
@@ -718,22 +809,36 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
         int eventCount = payload.events.length + summaryCount;
         diagnosticStore.recordEventsInBatch(eventCount);
       }
+      // The waiters join the payload before a worker can take it, so its delivery can't finish
+      // without them; each waiter's buffer part passes to the payload.
+      for (FlushWaiter waiter : waitersOnBuffer) {
+        payload.addWaiter(waiter);
+      }
+      deliveriesInProgress.add(payload);
       busyFlushWorkersCount.incrementAndGet();
       if (payloadQueue.offer(payload)) {
         // These events now belong to the next available flush worker, so drop them from our state
         outbox.clear();
-        return FlushOutcome.HANDLED;
+        answerWaitersOnBuffer();
       } else {
         logger.debug("Skipped flushing because all workers are busy");
-        // All the workers are busy so we can't flush now; keep the events in our state
+        // All the workers are busy so we can't flush now; keep the events in our state. The waiters
+        // keep their buffer parts, so they wait for the flush that does take these events.
         outbox.summarizer.restoreTo(payload.summaries);
-        int busyWorkersAfterSkip;
+        deliveriesInProgress.remove(payload);
+        payload.abandon();
         synchronized(busyFlushWorkersCount) {
-          busyWorkersAfterSkip = busyFlushWorkersCount.decrementAndGet();
-          busyFlushWorkersCount.notifyAll(); // there can be more than one waiter
+          busyFlushWorkersCount.decrementAndGet();
+          busyFlushWorkersCount.notify();
         }
-        busyFlushWorkersAtLastSkip = busyWorkersAfterSkip;
-        return FlushOutcome.SKIPPED_BUSY;
+        if (!waitersOnBuffer.isEmpty()) {
+          flushWhenWorkerFree.set(true);
+          // A worker may have taken the queued payload since the offer failed, before it could see
+          // the flag, so check for room here as well.
+          if (payloadQueue.remainingCapacity() > 0) {
+            onPayloadTaken(); // COVERAGE: this race can't be caused reliably in tests
+          }
+        }
       }
     }
     
@@ -743,8 +848,11 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     // contexts again. Only the network attempt and the serialization work are skipped.
     private void discardPayloadInCooldown(EventBuffer outbox) {
       if (outbox.isEmpty()) {
+        answerWaitersOnBuffer();
         return;
       }
+      // The discarded events count as lost, as if the service had refused them.
+      loseWaitersOnBuffer(lostDeliveries.incrementAndGet());
       // No batch reached the service, so the diagnostic batch-size stat must not report one.
       if (diagnosticStore != null) {
         diagnosticStore.recordEventsInBatch(0);
@@ -905,21 +1013,50 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     final Event[] events;
     final List<EventSummary> summaries;
     final DeliveryCooldownTracker.WindowToken token;
+    // The flushBlocking(long) calls waiting for this delivery, guarded by this payload's lock.
+    private final List<FlushWaiter> waiters = new ArrayList<>();
+    private boolean finished;
 
     FlushPayload(Event[] events, List<EventSummary> summaries, DeliveryCooldownTracker.WindowToken token) {
       this.events = events;
       this.summaries = summaries;
       this.token = token;
     }
-  }
 
-  private static interface EventResponseListener {
-    void handleResponse(EventSender.Result result, DeliveryCooldownTracker.WindowToken token);
+    // Has the waiter wait for this delivery, unless it has already finished.
+    synchronized void addWaiter(FlushWaiter waiter) {
+      if (!finished) {
+        waiter.addPart();
+        waiters.add(waiter);
+      }
+    }
+
+    // Answers the waiters' parts for this delivery. lossMark is used only when delivered is false.
+    void finish(boolean delivered, long lossMark) {
+      List<FlushWaiter> toAnswer;
+      synchronized (this) {
+        finished = true;
+        toAnswer = new ArrayList<>(waiters);
+        waiters.clear();
+      }
+      for (FlushWaiter waiter : toAnswer) {
+        if (delivered) {
+          waiter.partDone();
+        } else {
+          waiter.partLost(lossMark);
+        }
+      }
+    }
+
+    // The payload was not queued, so its events stay in the buffer and nothing was lost.
+    void abandon() {
+      finish(true, 0);
+    }
   }
 
   private static final class SendEventsTask implements Runnable {
     private final EventsConfiguration eventsConfig;
-    private final EventResponseListener responseListener;
+    private final EventDispatcher dispatcher;
     private final BlockingQueue<FlushPayload> payloadQueue;
     private final AtomicInteger activeFlushWorkersCount;
     private final AtomicBoolean stopping;
@@ -929,7 +1066,7 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
 
     SendEventsTask(
         EventsConfiguration eventsConfig,
-        EventResponseListener responseListener,
+        EventDispatcher dispatcher,
         BlockingQueue<FlushPayload> payloadQueue,
         AtomicInteger activeFlushWorkersCount,
         ThreadFactory threadFactory,
@@ -937,7 +1074,7 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
         ) {
       this.eventsConfig = eventsConfig;
       this.formatter = new EventOutputFormatter(eventsConfig);
-      this.responseListener = responseListener;
+      this.dispatcher = dispatcher;
       this.payloadQueue = payloadQueue;
       this.activeFlushWorkersCount = activeFlushWorkersCount;
       this.stopping = new AtomicBoolean(false);
@@ -955,6 +1092,8 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
         } catch (InterruptedException e) {
           continue;
         }
+        dispatcher.onPayloadTaken();
+        boolean delivered = false;
         try {
           EventSender.Result result;
           try {
@@ -981,8 +1120,9 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
             // ordinary failure.
             result = EventSender.Result.failure();
           }
+          delivered = result.isSuccess();
           try {
-            responseListener.handleResponse(result, payload.token);
+            dispatcher.handleResponse(result, payload.token);
           } catch (Throwable e) {
             // Any remaining throw from response handling must not kill this worker thread, so this
             // catches Throwable rather than Exception.
@@ -990,10 +1130,12 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
             logger.debug(LogValues.exceptionTrace(e));
           }
         } finally {
-          // Restore the busy-worker count for this payload however the body exits, or a later
+          // Answer any flushBlocking(long) calls waiting for this delivery, and restore the
+          // busy-worker count for this payload, however the body exits, or a later
           // close() flush would wait forever in waitUntilAllFlushWorkersInactive. The body catches
           // Throwable, so no worker is lost to an Error; on Android, which runs a single worker, a
           // lost worker would leave that close() flush with nobody to drain it.
+          dispatcher.onDeliveryFinished(payload, delivered);
           synchronized (activeFlushWorkersCount) {
             activeFlushWorkersCount.decrementAndGet();
             activeFlushWorkersCount.notifyAll();

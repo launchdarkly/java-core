@@ -16,6 +16,7 @@ import static com.launchdarkly.sdk.internal.events.DeliveryCooldownTracker.COOLD
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -551,6 +552,20 @@ public class DefaultEventProcessorCooldownTest extends BaseEventTest {
       assertThat(es.getEventsFromLastRequest(), contains(
           isIndexEvent(postEvent, userJson),
           isCustomEvent(postEvent, userJson)));
+    }
+  }
+
+  @Test
+  public void flushBlockingWithTimeoutReturnsFalseWhenACooldownDiscardsTheEvents() throws Exception {
+    MockEventSender es = new MockEventSender();
+    try (DefaultEventProcessor ep = makeProcessorWithClock(baseConfig(es))) {
+      enterCooldown(ep, es, EventSender.Result.unexpectedFailure());
+      ep.sendEvent(identifyEvent(user));
+      // The refused batch, and this one discarded in the window, were both lost.
+      assertFalse(ep.flushBlocking(5000));
+      es.expectNoRequests(50);
+      // Those losses have been told, and there is nothing new to send.
+      assertTrue(ep.flushBlocking(5000));
     }
   }
 }
