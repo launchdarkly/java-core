@@ -1,6 +1,7 @@
 package com.launchdarkly.sdk.server;
 
 import com.launchdarkly.sdk.AttributeRef;
+import com.launchdarkly.sdk.ContextKind;
 import com.launchdarkly.sdk.EvaluationReason;
 import com.launchdarkly.sdk.LDContext;
 import com.launchdarkly.sdk.server.DataModel.FeatureFlag;
@@ -49,6 +50,23 @@ public class EvaluatorBucketingTest {
     Rollout rollout = new Rollout(null, variations, null, RolloutKind.rollout, null);
     
     assertVariationIndexFromRollout(matchedVariation, rollout, context, flagKey, salt);
+  }
+
+  @Test
+  public void zeroWeightVariationsAreSkippedIfContextKindIsMissing() {
+    LDContext single = LDContext.create("userkey");
+    LDContext multi = LDContext.createMulti(single, LDContext.create(ContextKind.of("other"), "otherkey"));
+    List<WeightedVariation> variations = Arrays.asList(
+        new WeightedVariation(0, 0, false),
+        new WeightedVariation(2, 0, false),
+        new WeightedVariation(1, 100000, false));
+    Rollout rollout = new Rollout(ContextKind.of("org"), variations, null, RolloutKind.rollout, null);
+    Rollout experiment = new Rollout(ContextKind.of("org"), variations, null, RolloutKind.experiment, 61);
+
+    for (LDContext context: new LDContext[] { single, multi }) {
+      assertVariationIndexFromRollout(1, rollout, context, "flagkey", "salt");
+      assertVariationIndexFromRollout(1, experiment, context, "flagkey", "salt");
+    }
   }
 
   @Test
