@@ -17,10 +17,9 @@ abstract class EvaluatorBucketing {
 
   // Computes a bucket value for a rollout or experiment. If an error condition prevents
   // us from computing a valid bucket value, we return 0, which will cause the evaluator
-  // to select the first bucket. A special case is if no context of the desired kind is
-  // found, in which case we return the special value -1; this similarly will cause the
-  // first bucket to be chosen (since it is less than the end value of the bucket, just
-  // as 0 is), but also tells the evaluator that inExperiment must be set to false.
+  // to select the first bucket with a non-zero weight. A special case is if no context of
+  // the desired kind is found, in which case we return the special value -1. The evaluator
+  // then uses a bucket value of 0, and sets inExperiment to false.
   static float computeBucketValue(
       boolean isExperiment,
       Integer seed,

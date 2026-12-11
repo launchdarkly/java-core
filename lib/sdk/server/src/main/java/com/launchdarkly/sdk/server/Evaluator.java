@@ -373,6 +373,9 @@ class Evaluator {
             flag.getSalt()
         );
         boolean contextWasFound = bucket >= 0; // see comment on computeBucketValue
+        if (!contextWasFound) {
+          bucket = 0;
+        }
         float sum = 0F;
         List<WeightedVariation> variations = rollout.getVariations(); // guaranteed non-null
         int nVariations = variations.size();
@@ -609,6 +612,9 @@ class Evaluator {
         segmentRule.getBucketBy(),
         salt
     );
+    if (bucket < 0) {
+      bucket = 0; // the context does not have the rule's context kind; see comment on computeBucketValue
+    }
     double weight = (double) segmentRule.getWeight() / 100000.0;
     return bucket < weight;
   }
