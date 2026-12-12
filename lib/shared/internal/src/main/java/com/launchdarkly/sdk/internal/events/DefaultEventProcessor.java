@@ -210,7 +210,10 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
         periodicDiagnosticEventTask = enableOrDisableTask(false, periodicDiagnosticEventTask, 0, null);
       }
       postMessageAsync(MessageType.FLUSH, null);
-      postMessageAndWait(MessageType.SHUTDOWN, null);
+      if (!postMessageAndWait(MessageType.SHUTDOWN, null)) {
+        // The inbox was full, so the dispatcher is still running and will handle what is queued.
+        return; // COVERAGE: the inbox being full can't be caused reliably in tests
+      }
       // A flushBlocking(long) call that passed its closed check before close() began may have posted
       // its message behind SHUTDOWN, where the dispatcher will never see it. Answer it here.
       List<EventProcessorMessage> leftOver = new ArrayList<>();
@@ -285,12 +288,15 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     postToChannel(new EventProcessorMessage(type, event, false));
   }
 
-  private void postMessageAndWait(MessageType type, Event event) {
+  // Returns false if the message could not be posted because the inbox was full.
+  private boolean postMessageAndWait(MessageType type, Event event) {
     EventProcessorMessage message = new EventProcessorMessage(type, event, true);
     if (postToChannel(message)) {
       // COVERAGE: There is no way to reliably cause this to fail in tests
       message.waitForCompletion();
+      return true;
     }
+    return false;
   }
 
   private Runnable postMessageRunnable(final MessageType messageType, final Event event) {
