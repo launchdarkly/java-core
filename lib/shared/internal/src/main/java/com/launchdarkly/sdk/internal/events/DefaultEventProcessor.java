@@ -66,6 +66,10 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
   private volatile boolean inputCapacityExceeded = false;
   private final LDLogger logger;
   private final EventDispatcher dispatcher;
+  // Guards posting a flushBlocking(long) message against close() draining the inbox, so no call
+  // posts one that nothing will answer.
+  private final Object waiterPostLock = new Object();
+  private boolean dispatcherStopped = false; // guarded by waiterPostLock
 
   /**
    * Creates an instance.
@@ -138,23 +142,37 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
   public boolean flushBlocking(long timeoutMillis) {
     long startNanos = System.nanoTime();
     long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeoutMillis));
-    if (closed.get()) {
-      return false;
-    }
-    // Taken before the flush is posted, so that any loss counted after this is either on a delivery
-    // this call waits for, or after the call.
-    FlushWaiter waiter = new FlushWaiter(dispatcher.lostDeliveries.get());
-    if (!postToChannel(new EventProcessorMessage(MessageType.FLUSH, waiter))) {
-      return false; // COVERAGE: the inbox being full can't be caused reliably in tests
+    FlushWaiter waiter = new FlushWaiter();
+    // Posting under this lock means close() either drains this message and answers it, or has
+    // already drained the inbox, in which case this call sees that and posts nothing.
+    synchronized (waiterPostLock) {
+      if (closed.get() || dispatcherStopped) {
+        return false;
+      }
+      if (!postToChannel(new EventProcessorMessage(MessageType.FLUSH, waiter))) {
+        return false; // COVERAGE: the inbox being full can't be caused reliably in tests
+      }
     }
     if (!waiter.await(startNanos, timeoutNanos)) {
       return false;
     }
-    // Every loss counted up to the call, or by a delivery this call waited for, is now told, to this
-    // call unless another call has already claimed it.
-    long claimTo = Math.max(waiter.lossMarkAtCall, waiter.lastLossMark());
-    long claimedBefore = dispatcher.claimedLostDeliveries.getAndAccumulate(claimTo, Math::max);
-    return !waiter.failed() && claimedBefore >= waiter.lossMarkAtCall;
+    // Every loss counted before the dispatcher took up this call, or by a delivery this call waited
+    // for, is now told, to this call unless another call has already claimed it.
+    long coveredMark = waiter.lossMarkAtStart();
+    long claimedBefore = raiseTo(dispatcher.claimedLostDeliveries,
+        Math.max(coveredMark, waiter.lastLossMark()));
+    return !waiter.failed() && claimedBefore >= coveredMark;
+  }
+
+  // Raises the value to at least the given one, and returns the value it had before. This is a loop
+  // rather than getAndAccumulate, which Android has only from API level 24.
+  static long raiseTo(AtomicLong value, long atLeast) {
+    while (true) {
+      long current = value.get();
+      if (current >= atLeast || value.compareAndSet(current, atLeast)) {
+        return current;
+      }
+    }
   }
 
   @Override
@@ -193,6 +211,19 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
       }
       postMessageAsync(MessageType.FLUSH, null);
       postMessageAndWait(MessageType.SHUTDOWN, null);
+      // A flushBlocking(long) call that passed its closed check before close() began may have posted
+      // its message behind SHUTDOWN, where the dispatcher will never see it. Answer it here.
+      List<EventProcessorMessage> leftOver = new ArrayList<>();
+      synchronized (waiterPostLock) {
+        dispatcherStopped = true;
+        inbox.drainTo(leftOver);
+      }
+      for (EventProcessorMessage message : leftOver) {
+        if (message.waiter != null) {
+          message.waiter.partFailed(); // COVERAGE: this race can't be caused reliably in tests
+        }
+        message.completed();
+      }
     }
   }
 
@@ -355,16 +386,22 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
    * is busy, and the next flush carries it on.
    */
   static final class FlushWaiter {
-    // The count of lost deliveries when the call was made.
-    final long lossMarkAtCall;
     private final AtomicInteger parts = new AtomicInteger(1); // the buffer part
     private final AtomicLong lastLossMark = new AtomicLong(0);
     private final Semaphore done = new Semaphore(0);
     // Written before a part is marked done; the release of done publishes it to the waiting thread.
     private volatile boolean failed;
+    // The count of lost deliveries once the dispatcher has joined this call to the deliveries in
+    // progress. A delivery that finished before then counted its loss already, so this covers it.
+    private volatile long lossMarkAtStart;
 
-    FlushWaiter(long lossMarkAtCall) {
-      this.lossMarkAtCall = lossMarkAtCall;
+    // Called on the dispatcher thread, before any part of this call is done.
+    void setLossMarkAtStart(long lossMark) {
+      lossMarkAtStart = lossMark;
+    }
+
+    long lossMarkAtStart() {
+      return lossMarkAtStart;
     }
 
     // Called before the part's work can finish, so the count cannot reach zero early.
@@ -380,7 +417,7 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
 
     // The part's events were lost; lossMark is the lost-delivery count that the loss made.
     void partLost(long lossMark) {
-      lastLossMark.accumulateAndGet(lossMark, Math::max);
+      raiseTo(lastLossMark, lossMark);
       partFailed();
     }
 
@@ -556,7 +593,8 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
           batch.clear();
           batch.add(inbox.take()); // take() blocks until a message is available
           inbox.drainTo(batch, MESSAGE_BATCH_SIZE - 1); // this nonblocking call allows us to pick up more messages if available
-          for (EventProcessorMessage message: batch) {
+          for (int i = 0; i < batch.size(); i++) {
+            EventProcessorMessage message = batch.get(i);
             switch (message.type) { // COVERAGE: adding a default branch does not prevent coverage warnings here due to compiler issues
             case EVENT:
               processEvent(message.event, outbox);
@@ -564,6 +602,9 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
             case FLUSH:
               if (message.waiter != null) {
                 waitForDeliveriesInProgress(message.waiter);
+                // Read after joining the deliveries: one that finished first counted its loss before
+                // it left deliveriesInProgress, so this mark includes it.
+                message.waiter.setLossMarkAtStart(lostDeliveries.get());
                 waitersOnBuffer.add(message.waiter);
               }
               if (offline.get() || disabled.get()) {
@@ -594,6 +635,14 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
             case SHUTDOWN:
               doShutdown();
               message.completed();
+              // The messages after SHUTDOWN in this batch have left the inbox, so close() won't drain
+              // them. Answer them here, or a flushBlocking call among them would wait forever.
+              for (EventProcessorMessage later : batch.subList(i + 1, batch.size())) {
+                if (later.waiter != null) {
+                  later.waiter.partFailed();
+                }
+                later.completed();
+              }
               return; // deliberately exit the thread loop
             }
             message.completed();

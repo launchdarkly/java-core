@@ -694,4 +694,42 @@ public class DefaultEventProcessorTest extends BaseEventTest {
       }
     }
   }
+
+  @Test
+  public void flushBlockingWithTimeoutsRacingCloseAreAllAnswered() throws Exception {
+    // Calls that pass the closed check while close() runs must still be answered, even with no timeout
+    // to fall back on.
+    for (int round = 0; round < 20; round++) {
+      MockEventSender es = new MockEventSender();
+      DefaultEventProcessor ep = makeEventProcessor(baseConfig(es));
+      List<FutureTask<Boolean>> flushes = new java.util.ArrayList<>();
+      CountDownLatch started = new CountDownLatch(4);
+      for (int i = 0; i < 4; i++) {
+        FutureTask<Boolean> flush = new FutureTask<>(() -> {
+          started.countDown();
+          boolean any = false;
+          for (int j = 0; j < 200; j++) {
+            any |= ep.flushBlocking(Long.MAX_VALUE);
+          }
+          return any;
+        });
+        flushes.add(flush);
+        new Thread(flush).start();
+      }
+      started.await();
+      ep.close();
+      for (FutureTask<Boolean> flush : flushes) {
+        flush.get(10, TimeUnit.SECONDS); // throws TimeoutException if a call was stranded
+      }
+    }
+  }
+
+  @Test
+  public void raiseToKeepsTheLargerValueAndReturnsThePreviousOne() {
+    java.util.concurrent.atomic.AtomicLong value = new java.util.concurrent.atomic.AtomicLong(5);
+    assertEquals(5, DefaultEventProcessor.raiseTo(value, 3));
+    assertEquals(5, value.get());
+    assertEquals(5, DefaultEventProcessor.raiseTo(value, 9));
+    assertEquals(9, value.get());
+  }
 }
