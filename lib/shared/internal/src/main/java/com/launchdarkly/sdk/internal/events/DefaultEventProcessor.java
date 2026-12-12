@@ -210,10 +210,11 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
         periodicDiagnosticEventTask = enableOrDisableTask(false, periodicDiagnosticEventTask, 0, null);
       }
       postMessageAsync(MessageType.FLUSH, null);
-      if (!postMessageAndWait(MessageType.SHUTDOWN, null)) {
-        // The inbox was full, so the dispatcher is still running and will handle what is queued.
-        return; // COVERAGE: the inbox being full can't be caused reliably in tests
-      }
+      // SHUTDOWN waits for room in the inbox rather than being dropped when it is full, so the
+      // dispatcher always shuts down and answers any flushBlocking(long) call still waiting on it.
+      EventProcessorMessage shutdown = new EventProcessorMessage(MessageType.SHUTDOWN, null, true);
+      putUninterruptibly(shutdown);
+      shutdown.waitForCompletion();
       // A flushBlocking(long) call that passed its closed check before close() began may have posted
       // its message behind SHUTDOWN, where the dispatcher will never see it. Answer it here.
       List<EventProcessorMessage> leftOver = new ArrayList<>();
@@ -288,15 +289,29 @@ public final class DefaultEventProcessor implements Closeable, EventProcessor {
     postToChannel(new EventProcessorMessage(type, event, false));
   }
 
-  // Returns false if the message could not be posted because the inbox was full.
-  private boolean postMessageAndWait(MessageType type, Event event) {
+  private void postMessageAndWait(MessageType type, Event event) {
     EventProcessorMessage message = new EventProcessorMessage(type, event, true);
     if (postToChannel(message)) {
       // COVERAGE: There is no way to reliably cause this to fail in tests
       message.waitForCompletion();
-      return true;
     }
-    return false;
+  }
+
+  // Waits for room in the inbox. If the thread is interrupted, it keeps waiting and restores the
+  // interrupt afterward.
+  private void putUninterruptibly(EventProcessorMessage message) {
+    boolean interrupted = false;
+    while (true) {
+      try {
+        inbox.put(message);
+        break;
+      } catch (InterruptedException e) { // COVERAGE: there is no way to make this happen from test code.
+        interrupted = true;
+      }
+    }
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private Runnable postMessageRunnable(final MessageType messageType, final Event event) {
