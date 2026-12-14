@@ -396,7 +396,7 @@ class Evaluator {
           // will simply put the user in the last bucket.
           WeightedVariation lastVariation = rollout.getVariations().get(rollout.getVariations().size() - 1);
           variation = lastVariation.getVariation();
-          inExperiment = vr.getRollout().isExperiment() && !lastVariation.isUntracked();
+          inExperiment = vr.getRollout().isExperiment() && !lastVariation.isUntracked() && contextWasFound;
         }
       }
     }

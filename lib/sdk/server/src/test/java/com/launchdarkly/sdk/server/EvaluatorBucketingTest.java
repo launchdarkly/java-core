@@ -70,6 +70,17 @@ public class EvaluatorBucketingTest {
   }
 
   @Test
+  public void lastVariationIsNotInExperimentIfContextKindIsMissing() {
+    LDContext context = LDContext.create("userkey");
+    List<WeightedVariation> variations = Arrays.asList(
+        new WeightedVariation(0, 0, false),
+        new WeightedVariation(1, 0, false));
+    Rollout experiment = new Rollout(ContextKind.of("org"), variations, null, RolloutKind.experiment, 61);
+
+    assertVariationIndexFromRollout(1, experiment, context, "flagkey", "salt");
+  }
+
+  @Test
   public void usingSeedIsDifferentThanSalt() {
     LDContext context = LDContext.create("userkey");
     String flagKey = "flagkey";
