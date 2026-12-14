@@ -131,6 +131,18 @@ public class EvaluatorSegmentMatchTest extends EvaluatorTestBase {
   }
 
   @Test
+  public void matchingRuleWithZeroRolloutAndMissingRolloutContextKind() {
+    LDContext c = LDContext.create("foo");
+    Clause clause = clauseMatchingContext(c);
+    SegmentRule rule = segmentRuleBuilder().clauses(clause).weight(0).rolloutContextKind(ContextKind.of("org")).build();
+    Segment s = baseSegmentBuilder()
+        .rules(rule)
+        .build();
+
+    assertFalse(segmentMatchesContext(s, c));
+  }
+
+  @Test
   public void matchingRuleWithMultipleClauses() {
     Clause clause1 = clause("email", DataModel.Operator.in, LDValue.of("test@example.com"));
     Clause clause2 = clause("name", DataModel.Operator.in, LDValue.of("bob"));
