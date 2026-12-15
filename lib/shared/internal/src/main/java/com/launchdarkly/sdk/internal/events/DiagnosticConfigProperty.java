@@ -35,7 +35,8 @@ public enum DiagnosticConfigProperty {
   EVALUATION_REASONS_REQUESTED("evaluationReasonsRequested", LDValueType.BOOLEAN),
   MAX_CACHED_USERS("maxCachedUsers", LDValueType.NUMBER),
   MOBILE_KEY_COUNT("mobileKeyCount", LDValueType.NUMBER),
-  USE_REPORT("useReport", LDValueType.BOOLEAN);
+  USE_REPORT("useReport", LDValueType.BOOLEAN),
+  EVENT_PERSISTENCE("eventPersistence", LDValueType.STRING);
 
   public final String name;
   public final LDValueType type;
