@@ -61,4 +61,4 @@ We encourage pull requests and other contributions from the community. Check out
 ## About LaunchDarkly
 
 LaunchDarkly is a feature management platform that serves trillions of feature flags daily to help teams
-build better software, faster. [Get started](https://launchdarkly.com) using LaunchDarkly today!
+build better software, faster. [Get started](https://launchdarkly.com/?utm_source=github&utm_medium=sdk_readme&utm_campaign=devrel&utm_term=java_sdk&utm_content=java_core_readme) using LaunchDarkly today!

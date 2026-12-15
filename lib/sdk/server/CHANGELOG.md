@@ -296,7 +296,7 @@ pedroafonsodias](https://github.com/launchdarkly/java-sdk-common/pull/15))
 ## [7.0.0] - 2023-10-16
 The latest version of this SDK supports the ability to manage migrations or modernizations, using migration flags. You might use this functionality if you are optimizing queries, upgrading to new tech stacks, migrating from one database to another, or other similar technology changes. Migration flags are part of LaunchDarkly's Early Access Program. This feature is available to all LaunchDarkly customers but may undergo additional changes before it is finalized.
 
-For detailed information about this version, refer to the list below. For information on how to upgrade from the previous version, read the [migration guide](https://docs.launchdarkly.com/sdk/server-side/java/migration-6-to-7).
+For detailed information about this version, refer to the list below. For information on how to upgrade from the previous version, read the [migration guide](https://launchdarkly.com/docs/sdk/server-side/java/migration-6-to-7?utm_source=github&utm_medium=sdk_changelog&utm_campaign=devrel&utm_term=java_sdk&utm_content=java_core_changelog).
 
 ### Added:
 - A new `Migration` type which provides an out-of-the-box configurable migration framework.
@@ -360,7 +360,7 @@ For detailed information about this version, refer to the list below. For inform
 ## [6.0.0] - 2022-12-07
 The latest version of this SDK supports LaunchDarkly's new custom contexts feature. Contexts are an evolution of a previously-existing concept, "users." Contexts let you create targeting rules for feature flags based on a variety of different information, including attributes pertaining to users, organizations, devices, and more. You can even combine contexts to create "multi-contexts." 
 
-For detailed information about this version, please refer to the list below. For information on how to upgrade from the previous version, please read the [migration guide](https://docs.launchdarkly.com/sdk/server-side/java/migration-5-to-6).
+For detailed information about this version, please refer to the list below. For information on how to upgrade from the previous version, please read the [migration guide](https://launchdarkly.com/docs/sdk/server-side/java/migration-5-to-6?utm_source=github&utm_medium=sdk_changelog&utm_campaign=devrel&utm_term=java_sdk&utm_content=java_core_changelog).
 
 ### Added:
 - In `com.launchDarkly.sdk`, the types `LDContext` and `ContextKind` define the new context model.
@@ -980,7 +980,7 @@ _This release was broken and should not be used._
 
 ## [2.5.0] - 2018-01-08
 ## Added
-- Support for specifying [private user attributes](https://docs.launchdarkly.com/home/users/attributes#creating-private-user-attributes) in order to prevent user attributes from being sent in analytics events back to LaunchDarkly. See the `allAttributesPrivate` and `privateAttributeNames` methods on `LDConfig.Builder` as well as the `privateX` methods on `LDUser.Builder`.
+- Support for specifying [private user attributes](https://launchdarkly.com/docs/home/flags/context-attributes?utm_source=github&utm_medium=sdk_changelog&utm_campaign=devrel&utm_term=java_sdk&utm_content=java_core_changelog#creating-private-user-attributes) in order to prevent user attributes from being sent in analytics events back to LaunchDarkly. See the `allAttributesPrivate` and `privateAttributeNames` methods on `LDConfig.Builder` as well as the `privateX` methods on `LDUser.Builder`.
 
 ## [2.4.0] - 2017-12-20
 ## Changed

@@ -59,7 +59,7 @@ pedroafonsodias](https://github.com/launchdarkly/java-sdk-common/pull/15))
 
 ## [2.1.0] - 2023-08-03
 ### Changed:
-- Deprecated LDUser and related functionality. Use LDContext instead. To learn more, read https://docs.launchdarkly.com/home/contexts.
+- Deprecated LDUser and related functionality. Use LDContext instead. To learn more, read https://launchdarkly.com/docs/home/flags/contexts?utm_source=github&utm_medium=sdk_changelog&utm_campaign=devrel&utm_term=java_sdk&utm_content=java_core_changelog.
 
 ## [2.0.1] - 2023-05-17
 ### Changed:
