@@ -134,6 +134,22 @@ public class DiagnosticStoreTest extends BaseTest {
   }
   
   @Test
+  public void configurationDataIncludesEventPersistence() {
+    List<LDValue> configValues = Arrays.asList(
+        LDValue.buildObject().put(DiagnosticConfigProperty.EVENT_PERSISTENCE.name, "deferred").build()
+        );
+    DiagnosticStore store = new DiagnosticStore(new SdkDiagnosticParams(
+        SDK_KEY, SDK_NAME, SDK_VERSION, PLATFORM_NAME, null, null,
+        configValues
+        ));
+    DiagnosticEvent ie = store.getInitEvent();
+    assertThat(jsonFromValue(ie.value),
+        jsonProperty("configuration", jsonEqualsValue(
+          LDValue.buildObject().put("eventPersistence", "deferred").build()
+          )));
+  }
+
+  @Test
   public void createsDiagnosticStatisticsEvent() {
     DiagnosticStore store = makeSimpleStore();
     long startDate = store.getDataSinceDate();
