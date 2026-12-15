@@ -2,6 +2,13 @@
 
 All notable changes to the project will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [1.16.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-sdk-internal-1.15.0...launchdarkly-java-sdk-internal-1.16.0) (2026-12-15)
+
+
+### Features
+
+* Allow eventPersistence in the diagnostic configuration ([#318](https://github.com/launchdarkly/java-core/issues/318)) ([4f7a92e](https://github.com/launchdarkly/java-core/commit/4f7a92e5d9ac39e87a55a4c6a169191f16dc7202))
+
 ## [1.15.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-sdk-internal-1.14.1...launchdarkly-java-sdk-internal-1.15.0) (2026-12-03)
 
 
