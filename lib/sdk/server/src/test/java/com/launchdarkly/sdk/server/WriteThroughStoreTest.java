@@ -24,7 +24,10 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
+import static com.launchdarkly.sdk.server.DataModel.FEATURES;
+import static com.launchdarkly.sdk.server.DataModel.SEGMENTS;
 import static com.launchdarkly.sdk.server.DataStoreTestTypes.TEST_ITEMS;
+import static com.launchdarkly.sdk.server.ModelBuilders.flagBuilder;
 import static com.launchdarkly.sdk.server.DataStoreTestTypes.TestItem;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -359,6 +362,95 @@ public class WriteThroughStoreTest {
     store.apply(changeSet);
 
     assertTrue(persistentStore.wasInitCalled);
+  }
+
+  @Test
+  public void applyWithFullChangeSetWithoutSegmentsPersistsEmptySegments() throws Exception {
+    InMemoryDataStore memoryStore = new InMemoryDataStore();
+    MockPersistentStore persistentStore = new MockPersistentStore();
+    store = new WriteThroughStore(memoryStore, persistentStore, DataStoreMode.READ_WRITE);
+
+    DataModel.FeatureFlag flag = flagBuilder("flag1").version(1).build();
+    Map<DataKind, KeyedItems<ItemDescriptor>> changeSetData = ImmutableMap.of(
+        FEATURES,
+        new KeyedItems<>(ImmutableList.of(
+            new AbstractMap.SimpleEntry<>("flag1", new ItemDescriptor(1, flag))
+        ))
+    );
+    store.apply(new ChangeSet<>(ChangeSetType.Full, Selector.make(1, "state1"),
+        changeSetData.entrySet(), null, true));
+
+    Map<DataKind, Integer> counts = itemCountsByKind(persistentStore.lastInit);
+    assertEquals(Integer.valueOf(1), counts.get(FEATURES));
+    // Segments must be present, even though empty, so the store clears them.
+    assertEquals(Integer.valueOf(0), counts.get(SEGMENTS));
+  }
+
+  @Test
+  public void applyWithEmptyFullChangeSetPersistsEveryKind() throws Exception {
+    InMemoryDataStore memoryStore = new InMemoryDataStore();
+    MockPersistentStore persistentStore = new MockPersistentStore();
+    store = new WriteThroughStore(memoryStore, persistentStore, DataStoreMode.READ_WRITE);
+
+    store.apply(new ChangeSet<>(ChangeSetType.Full, Selector.make(1, "state1"),
+        ImmutableList.<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>of(), null, true));
+
+    Map<DataKind, Integer> counts = itemCountsByKind(persistentStore.lastInit);
+    assertEquals(Integer.valueOf(0), counts.get(FEATURES));
+    assertEquals(Integer.valueOf(0), counts.get(SEGMENTS));
+  }
+
+  @Test
+  public void applyWithEmptyFullChangeSetGivesMemoryStoreEveryKind() throws Exception {
+    // Recovery after a persistent store outage writes from the memory store's export.
+    InMemoryDataStore memoryStore = new InMemoryDataStore();
+    MockTransactionalPersistentStore persistentStore = new MockTransactionalPersistentStore();
+    store = new WriteThroughStore(memoryStore, persistentStore, DataStoreMode.READ_WRITE);
+
+    store.apply(new ChangeSet<>(ChangeSetType.Full, Selector.make(1, "state1"),
+        ImmutableList.<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>of(), null, true));
+
+    Map<DataKind, Integer> counts = itemCountsByKind(memoryStore.exportAll());
+    assertEquals(Integer.valueOf(0), counts.get(FEATURES));
+    assertEquals(Integer.valueOf(0), counts.get(SEGMENTS));
+  }
+
+  @Test
+  public void applyWithPartialChangeSetDoesNotAddMissingKinds() throws Exception {
+    InMemoryDataStore memoryStore = new InMemoryDataStore();
+    MockTransactionalPersistentStore persistentStore = new MockTransactionalPersistentStore();
+    store = new WriteThroughStore(memoryStore, persistentStore, DataStoreMode.READ_WRITE);
+    store.init(createTestDataSet());
+
+    store.apply(new ChangeSet<>(ChangeSetType.Partial, Selector.make(2, "state2"),
+        ImmutableList.<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>of(), null, true));
+
+    Map<DataKind, Integer> counts = itemCountsByKind(persistentStore.lastApply);
+    assertTrue(counts.isEmpty());
+  }
+
+  private static Map<DataKind, Integer> itemCountsByKind(FullDataSet<ItemDescriptor> data) {
+    assertNotNull(data);
+    return itemCountsByKind(data.getData());
+  }
+
+  private static Map<DataKind, Integer> itemCountsByKind(
+      ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet) {
+    assertNotNull(changeSet);
+    return itemCountsByKind(changeSet.getData());
+  }
+
+  private static Map<DataKind, Integer> itemCountsByKind(
+      Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>> data) {
+    Map<DataKind, Integer> counts = new HashMap<>();
+    for (Map.Entry<DataKind, KeyedItems<ItemDescriptor>> e : data) {
+      int n = 0;
+      for (Map.Entry<String, ItemDescriptor> ignored : e.getValue().getItems()) {
+        n++;
+      }
+      counts.put(e.getKey(), n);
+    }
+    return counts;
   }
 
   @Test
@@ -1146,6 +1238,7 @@ public class WriteThroughStoreTest {
   private static class MockTransactionalPersistentStore extends MockPersistentStore implements TransactionalDataStore {
     public boolean wasApplyCalled;
     public boolean throwOnApply;
+    public ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> lastApply;
 
     @Override
     public void resetCallTracking() {
@@ -1156,6 +1249,7 @@ public class WriteThroughStoreTest {
     @Override
     public void apply(ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet) {
       wasApplyCalled = true;
+      lastApply = changeSet;
       if (throwOnApply) {
         throw new RuntimeException("Apply failed");
       }
