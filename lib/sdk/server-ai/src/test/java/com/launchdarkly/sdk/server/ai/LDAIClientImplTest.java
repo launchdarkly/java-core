@@ -29,6 +29,7 @@ import com.launchdarkly.sdk.ObjectBuilder;
 import com.launchdarkly.sdk.server.ai.datamodel.LDAIConfigTypes.Mode;
 import com.launchdarkly.sdk.server.ai.datamodel.LDAIConfigTypes.Message;
 import com.launchdarkly.sdk.server.ai.datamodel.LDAIConfigTypes.Model;
+import com.launchdarkly.sdk.server.ai.datamodel.LDAIConfigTypes.Provider;
 import com.launchdarkly.sdk.server.ai.internal.AISdkInfo;
 import com.launchdarkly.sdk.server.interfaces.LDClientInterface;
 
@@ -254,6 +255,28 @@ public class LDAIClientImplTest {
     assertThat(config.isEnabled(), is(true));
     assertThat(config.getModel().getName(), is("default-model"));
     assertThat(config.getMessages().get(0).getContent(), is("default value"));
+  }
+
+  @Test
+  public void absentFlagTrackerCarriesDefaultModelAndProvider() {
+    when(client.jsonValueVariation(anyString(), any(), any()))
+        .thenAnswer(inv -> inv.getArgument(2, LDValue.class));
+    Model model = Model.builder("default-model").build();
+    Provider provider = new Provider("default-provider");
+
+    List<LDAIConfigTracker> trackers = Arrays.asList(
+        ai.completionConfig("key", context, AICompletionConfigDefault.builder()
+            .model(model).provider(provider).build(), null).createTracker(),
+        ai.agentConfig("key", context, AIAgentConfigDefault.builder()
+            .model(model).provider(provider).build(), null).createTracker(),
+        ai.judgeConfig("key", context, AIJudgeConfigDefault.builder()
+            .model(model).provider(provider).build(), null).createTracker());
+
+    for (LDAIConfigTracker tracker : trackers) {
+      assertThat(tracker.getTrackData().getModelName(), is("default-model"));
+      assertThat(tracker.getTrackData().getProviderName(), is("default-provider"));
+      assertThat(tracker.getTrackData().getVariationKey(), is(nullValue()));
+    }
   }
 
   @Test
