@@ -13,7 +13,13 @@ import com.launchdarkly.sdk.server.subsystems.DataSystemConfiguration.DataStoreM
 import com.launchdarkly.sdk.server.subsystems.TransactionalDataStore;
 
 import java.io.IOException;
+import java.util.AbstractMap;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -106,6 +112,10 @@ final class WriteThroughStore implements DataStore, TransactionalDataStore {
 
   @Override
   public void apply(ChangeSet<Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>>> changeSet) {
+    if (changeSet.getType() == ChangeSetType.Full) {
+      changeSet = new ChangeSet<>(changeSet.getType(), changeSet.getSelector(), withAllKinds(changeSet.getData()),
+          changeSet.getEnvironmentId(), changeSet.shouldPersist());
+    }
     txMemoryStore.apply(changeSet);
     maybeSwitchStore();
 
@@ -142,6 +152,31 @@ final class WriteThroughStore implements DataStore, TransactionalDataStore {
     if (hasPersistence) {
       persistentStore.close();
     }
+  }
+
+  /**
+   * Returns the data with an empty collection added for each data kind it lacks.
+   * <p>
+   * A full change set replaces the whole data set, but it holds only the kinds that had items. A
+   * persistent store's init clears only the kinds it is given, so without this a payload with no
+   * segments would leave stale segments in Redis or DynamoDB. The memory store gets every kind
+   * too, because recovery after a persistent store outage writes from it.
+   */
+  static Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>> withAllKinds(
+      Iterable<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>> data) {
+    List<Map.Entry<DataKind, KeyedItems<ItemDescriptor>>> result = new ArrayList<>();
+    Set<DataKind> present = new HashSet<>();
+    for (Map.Entry<DataKind, KeyedItems<ItemDescriptor>> e : data) {
+      result.add(e);
+      present.add(e.getKey());
+    }
+    for (DataKind kind : DataModel.ALL_DATA_KINDS) {
+      if (!present.contains(kind)) {
+        result.add(new AbstractMap.SimpleImmutableEntry<>(kind,
+            new KeyedItems<>(Collections.<Map.Entry<String, ItemDescriptor>>emptyList())));
+      }
+    }
+    return result;
   }
 
   /**
