@@ -331,7 +331,8 @@ public final class LDAIClientImpl implements LDAIClient {
       String graphKey) {
     // Default configs still get real trackers — the configKey was requested even if no flag was found.
     // variationKey is null because no flag evaluation occurred.
-    Supplier<LDAIConfigTracker> factory = trackerFactory(key, null, null, null, null, null, null, context, graphKey);
+    Supplier<LDAIConfigTracker> factory = trackerFactory(key, null, null,
+        defaultValue.getModel(), defaultValue.getProvider(), null, null, context, graphKey);
     switch (mode) {
       case AGENT: {
         AIAgentConfigDefault agent = (AIAgentConfigDefault) defaultValue;
