@@ -2,6 +2,18 @@
 
 All notable changes to the LaunchDarkly Java SDK will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org).
 
+## [7.20.1](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.20.0...launchdarkly-java-server-sdk-7.20.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* cache FDv2 polling ETags after parsing ([#306](https://github.com/launchdarkly/java-core/issues/306)) ([96f0e86](https://github.com/launchdarkly/java-core/commit/96f0e86f2c71a9fcbb08e08649279ab84e4a8c9d))
+* Clear stale persistent store data when an FDv2 full transfer has no items of a kind ([#320](https://github.com/launchdarkly/java-core/issues/320)) ([6cdfbc2](https://github.com/launchdarkly/java-core/commit/6cdfbc297578ffd7c462e15de16d6e94d0617465))
+* Don't engage the FDv1 fallback when no FDv2 synchronizer is configured ([#321](https://github.com/launchdarkly/java-core/issues/321)) ([a0e9606](https://github.com/launchdarkly/java-core/commit/a0e9606844596744e3a5dd2ba84229286e1543b5))
+* Fall back from a silent FDv2 synchronizer before data has been received ([#237](https://github.com/launchdarkly/java-core/issues/237)) ([d177ef9](https://github.com/launchdarkly/java-core/commit/d177ef95637e3b1e815c571bf343f7118c69e704))
+* Fall back from an FDv2 synchronizer that sends no data while the data system has none ([#304](https://github.com/launchdarkly/java-core/issues/304)) ([e35e5ca](https://github.com/launchdarkly/java-core/commit/e35e5ca36da0d4a40ea16619962dcfee593ebf64))
+* Serve the first non-zero-weight variation when a context lacks the rollout's context kind ([#316](https://github.com/launchdarkly/java-core/issues/316)) ([e83d02c](https://github.com/launchdarkly/java-core/commit/e83d02cf7aaf62680080f403b03a4a5b45fa382d))
+
 ## [7.20.0](https://github.com/launchdarkly/java-core/compare/launchdarkly-java-server-sdk-7.19.2...launchdarkly-java-server-sdk-7.20.0) (2026-12-03)
 
 
