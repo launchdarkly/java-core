@@ -4471,7 +4471,14 @@ public class FDv2DataSourceTest extends BaseTest {
             () -> new MockInitializer(initFuture)
         );
 
-        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of();
+        // The FDv1 fallback only replaces FDv2 synchronizers, so the directive needs one to take effect.
+        AtomicBoolean fdv2SyncCalled = new AtomicBoolean(false);
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> {
+                fdv2SyncCalled.set(true);
+                return new MockQueuedSynchronizer(new LinkedBlockingQueue<>());
+            }
+        );
 
         // The FDv1 synchronizer serves a full payload, which raises the readiness signal.
         BlockingQueue<FDv2SourceResult> fdv1SyncResults = new LinkedBlockingQueue<>();
@@ -4512,6 +4519,124 @@ public class FDv2DataSourceTest extends BaseTest {
         assertEquals(DataSourceStatusProvider.State.VALID, sink.getLastState());
         assertTrue("isInitialized() must be true after FDv1 served a full payload",
             dataSource.isInitialized());
+        assertFalse("FDv2 synchronizers must be skipped after initializer-phase fallback",
+            fdv2SyncCalled.get());
+    }
+
+    // Builds a data source with the given initializers, no FDv2 synchronizer, and an FDv1 fallback synchronizer
+    // that records each build in fdv1Builds.
+    private FDv2DataSource dataSourceWithFDv1FallbackAndNoSynchronizers(
+        ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers,
+        MockDataSourceUpdateSink sink,
+        AtomicInteger fdv1Builds
+    ) {
+        FDv2DataSource.DataSourceFactory<Synchronizer> fdv1Fallback = () -> {
+            fdv1Builds.incrementAndGet();
+            return new MockQueuedSynchronizer(new LinkedBlockingQueue<>());
+        };
+        FDv2DataSource dataSource = new FDv2DataSource(
+            initializers,
+            ImmutableList.of(),
+            fdv1Fallback,
+            sink,
+            Thread.NORM_PRIORITY,
+            testLogger,
+            /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
+            /* recoveryTimeout= */ Duration.ofSeconds(300),
+            /* parkInitialDelay= */ Duration.ofMinutes(5),
+            /* parkMaxDelay= */ Duration.ofHours(1),
+            /* failoverDelay= */ Duration.ofMillis(10),
+            /* defaultFDv1FallbackTTL= */ Duration.ofMillis(100)
+        );
+        resourcesToClose.add(dataSource);
+        return dataSource;
+    }
+
+    // With no FDv2 synchronizer, a directive on an initializer payload does not start the FDv1 fallback. The
+    // payload is applied, and the data system is initialized as if the payload had no directive.
+    @Test
+    public void fdv1FallbackOnInitializerPayloadWithoutSynchronizersIsIgnored() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+        AtomicInteger fdv1Builds = new AtomicInteger();
+        FDv2DataSource dataSource = dataSourceWithFDv1FallbackAndNoSynchronizers(
+            ImmutableList.of(() -> new MockInitializer(CompletableFuture.completedFuture(
+                FDv2SourceResult.changeSet(makeChangeSet(true), new FDv1Fallback(null))))),
+            sink,
+            fdv1Builds);
+
+        dataSource.start().get(2, TimeUnit.SECONDS);
+
+        assertTrue(dataSource.isInitialized());
+        assertEquals(1, sink.getApplyCount());
+        assertEquals(DataSourceStatusProvider.State.VALID, sink.getLastState());
+        // Wait past the fallback TTL. The FDv1 fallback synchronizer must not start after it.
+        Thread.sleep(300);
+        assertEquals(0, fdv1Builds.get());
+        assertEquals(DataSourceStatusProvider.State.VALID, sink.getLastState());
+        assertTrue(logTextContains(logCapture, LDLogLevel.WARN,
+            "no FDv2 synchronizer is configured; not falling back"));
+    }
+
+    // With no FDv2 synchronizer, a directive on an initializer payload without a selector does not stop the
+    // initializers. The data system is initialized after the last initializer, as if the payload had no directive.
+    @Test
+    public void fdv1FallbackOnInitializerPayloadWithoutSelectorOrSynchronizersIsIgnored() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+        AtomicInteger fdv1Builds = new AtomicInteger();
+        AtomicBoolean secondInitializerCalled = new AtomicBoolean(false);
+        FDv2DataSource dataSource = dataSourceWithFDv1FallbackAndNoSynchronizers(
+            ImmutableList.of(
+                () -> new MockInitializer(CompletableFuture.completedFuture(
+                    FDv2SourceResult.changeSet(makeChangeSet(false), new FDv1Fallback(null)))),
+                () -> {
+                    secondInitializerCalled.set(true);
+                    CompletableFuture<FDv2SourceResult> future = new CompletableFuture<>();
+                    future.completeExceptionally(new RuntimeException("second initializer fails"));
+                    return new MockInitializer(future);
+                }),
+            sink,
+            fdv1Builds);
+
+        dataSource.start().get(2, TimeUnit.SECONDS);
+
+        assertTrue(secondInitializerCalled.get());
+        assertTrue(dataSource.isInitialized());
+        assertEquals(1, sink.getApplyCount());
+        assertEquals(DataSourceStatusProvider.State.VALID, sink.getLastState());
+        Thread.sleep(300);
+        assertEquals(0, fdv1Builds.get());
+    }
+
+    // With no FDv2 synchronizer, a directive on an initializer error does not start the FDv1 fallback. The data
+    // system reports OFF after the initializers, as it does when an initializer fails without a directive.
+    @Test
+    public void fdv1FallbackOnInitializerErrorWithoutSynchronizersIsIgnored() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+        AtomicInteger fdv1Builds = new AtomicInteger();
+        FDv2DataSource dataSource = dataSourceWithFDv1FallbackAndNoSynchronizers(
+            ImmutableList.of(() -> new MockInitializer(CompletableFuture.completedFuture(
+                FDv2SourceResult.terminalError(
+                    new DataSourceStatusProvider.ErrorInfo(
+                        DataSourceStatusProvider.ErrorKind.ERROR_RESPONSE,
+                        500,
+                        "fallback requested",
+                        Instant.now()
+                    ),
+                    new FDv1Fallback(null))))),
+            sink,
+            fdv1Builds);
+
+        dataSource.start().get(2, TimeUnit.SECONDS);
+
+        assertFalse(dataSource.isInitialized());
+        assertEquals(0, sink.getApplyCount());
+        assertEquals(DataSourceStatusProvider.State.OFF, sink.getLastState());
+        Thread.sleep(300);
+        assertEquals(0, fdv1Builds.get());
+        assertEquals(DataSourceStatusProvider.State.OFF, sink.getLastState());
+        assertTrue(logTextContains(logCapture, LDLogLevel.WARN,
+            "no FDv2 synchronizer is configured; not falling back"));
     }
 
     @Test

@@ -236,6 +236,7 @@ class FDv2DataSource implements DataSource {
      * data while the FDv1 synchronizer is brought up. When the directive accompanies an
      * error result the underlying error is preserved on the returned outcome so the
      * caller can surface it on a subsequent OFF status (when no fallback is configured).
+     * If no FDv2 synchronizer is configured, the directive is ignored.
      */
     private InitializerOutcome runInitializers() {
         boolean anyDataReceived = false;
@@ -262,7 +263,7 @@ class FDv2DataSource implements DataSource {
                                 // initializer can still produce a basis if one is available.
                                 dataSourceUpdates.updateStatus(DataSourceStatusProvider.State.VALID, null);
                                 startFuture.complete(true);
-                                if (result.isFdv1Fallback()) {
+                                if (shouldFallBackToFDv1(result)) {
                                     return InitializerOutcome.fallbackToFDv1(null, result.getFdv1Fallback().get());
                                 }
                                 return InitializerOutcome.completed();
@@ -298,7 +299,7 @@ class FDv2DataSource implements DataSource {
                     // In either case, the SDK must halt the FDv2 chain immediately and switch
                     // to the FDv1 fallback synchronizer; the eventual VALID status will come
                     // from the FDv1 synchronizer once it serves a full payload.
-                    if (result.isFdv1Fallback()) {
+                    if (shouldFallBackToFDv1(result)) {
                         return InitializerOutcome.fallbackToFDv1(fallbackErrorInfo, result.getFdv1Fallback().get());
                     }
                 }
@@ -329,6 +330,25 @@ class FDv2DataSource implements DataSource {
             startFuture.complete(true);
         }
         return InitializerOutcome.completed();
+    }
+
+    /**
+     * Checks whether an initializer result directs the data system to fall back to FDv1. The FDv1 fallback only
+     * replaces FDv2 synchronizers. If no FDv2 synchronizer is configured, the directive has no effect, and the
+     * initializers continue as if the result did not have it.
+     *
+     * @param result the initializer result
+     * @return true if the data system must fall back to FDv1
+     */
+    private boolean shouldFallBackToFDv1(FDv2SourceResult result) {
+        if (!result.isFdv1Fallback()) {
+            return false;
+        }
+        if (sourceManager.hasFDv2Synchronizers()) {
+            return true;
+        }
+        logger.warn("Initializer requested FDv1 fallback, but no FDv2 synchronizer is configured; not falling back.");
+        return false;
     }
 
     /**
