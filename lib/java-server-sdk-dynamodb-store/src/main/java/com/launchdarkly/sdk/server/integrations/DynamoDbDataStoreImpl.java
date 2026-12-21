@@ -19,6 +19,7 @@ import static com.launchdarkly.sdk.server.integrations.CollectionHelpers.mapOf;
 
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.BatchWriteItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.ComparisonOperator;
 import software.amazon.awssdk.services.dynamodb.model.Condition;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
@@ -290,7 +291,18 @@ final class DynamoDbDataStoreImpl extends DynamoDbStoreImplBase implements Persi
       int limit = (i + batchSize < requests.size()) ? (i + batchSize) : requests.size();
       List<WriteRequest> batch = requests.subList(i, limit); 
       Map<String, List<WriteRequest>> batchMap = mapOf(tableName, batch);
-      client.batchWriteItem(builder -> builder.requestItems(batchMap));
+      BatchWriteItemResponse response = client.batchWriteItem(builder -> builder.requestItems(batchMap));
+      // BatchWriteItem can succeed while leaving some requests unprocessed (e.g. under throttling). Treat
+      // that as a failure rather than silently reporting a successful write of incomplete data.
+      Map<String, List<WriteRequest>> unprocessed = response == null ? null : response.unprocessedItems();
+      if (unprocessed != null && !unprocessed.isEmpty()) {
+        int count = 0;
+        for (List<WriteRequest> remaining : unprocessed.values()) {
+          count += remaining.size();
+        }
+        throw new IllegalStateException("DynamoDB BatchWriteItem left " + count + " of " + batch.size()
+            + " write requests unprocessed for table \"" + tableName + "\"");
+      }
     }
   }
   
