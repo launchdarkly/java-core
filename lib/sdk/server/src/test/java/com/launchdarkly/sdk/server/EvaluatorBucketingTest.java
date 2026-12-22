@@ -146,12 +146,29 @@ public class EvaluatorBucketingTest {
   }
 
   @Test
+  public void canBucketByLongAttributeSameAsString() {
+    long[] values = new long[] { 3000000000L, -3000000000L, 9007199254740991L };
+    for (long value : values) {
+      LDContext context = LDContext.builder("key")
+          .set("stringattr", Long.toString(value))
+          .set("longattr", value)
+          .build();
+      float resultForString = computeBucketValue(false, noSeed, context, null, "key", AttributeRef.fromLiteral("stringattr"), "salt");
+      float resultForLong = computeBucketValue(false, noSeed, context, null, "key", AttributeRef.fromLiteral("longattr"), "salt");
+      assertEquals(resultForString, resultForLong, Float.MIN_VALUE);
+    }
+  }
+
+  @Test
   public void cannotBucketByFloatAttribute() {
     LDContext context = LDContext.builder("key")
         .set("floatattr", 33.5f)
+        .set("largefloatattr", 3000000000.5d)
         .build();
     float result = computeBucketValue(false, noSeed, context, null, "key", AttributeRef.fromLiteral("floatattr"), "salt");
     assertEquals(0f, result, Float.MIN_VALUE);
+    float largeResult = computeBucketValue(false, noSeed, context, null, "key", AttributeRef.fromLiteral("largefloatattr"), "salt");
+    assertEquals(0f, largeResult, Float.MIN_VALUE);
   }
 
   @Test
