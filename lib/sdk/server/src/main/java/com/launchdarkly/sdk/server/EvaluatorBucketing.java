@@ -75,8 +75,10 @@ abstract class EvaluatorBucketing {
       keyBuilder.append(userValue.stringValue());
       return true;
     case NUMBER:
-      if (userValue.isInt()) {
-        keyBuilder.append(userValue.intValue());
+      double doubleVal = userValue.doubleValue();
+      long longVal = userValue.longValue();
+      if (doubleVal == (double) longVal && doubleVal < (double) Long.MAX_VALUE) {
+        keyBuilder.append(longVal);
         return true;
       }
       return false;
