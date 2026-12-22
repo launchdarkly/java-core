@@ -249,13 +249,16 @@ final class StreamProcessor implements DataSource {
         // That's not expected-- all deliberate EventSource exceptions are checked exceptions.
         // So we have to assume something is wrong that we can't recover from at this point,
         // and just let the thread terminate. That's better than having the thread be killed
-        // by an uncaught exception.
+        // by an uncaught exception. The stream does not restart, so report OFF to let the
+        // application detect that the data source has stopped.
         if (closed.get()) {
           return; // ignore any exception that's just a side effect of stopping the EventSource
         }
         logger.error("Stream thread has ended due to unexpected exception: {}", LogValues.exceptionSummary(e));
         // deliberately log stacktrace at error level since this is an unusual circumstance
         logger.error(LogValues.exceptionTrace(e));
+        initFuture.complete(null);
+        dataSourceUpdates.updateStatus(State.OFF, ErrorInfo.fromException(ErrorKind.UNKNOWN, e));
       }
     });
     thread.setName("LaunchDarkly-streaming");
