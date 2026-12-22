@@ -1181,6 +1181,154 @@ public class FDv2DataSourceTest extends BaseTest {
     }
 
     @Test
+    public void constructionFailureSkipsInitializer() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+
+        ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers = ImmutableList.of(
+            () -> {
+                throw new RuntimeException("build-boom");
+            },
+            () -> new MockInitializer(
+                CompletableFuture.completedFuture(FDv2SourceResult.changeSet(makeChangeSet(true), null)))
+        );
+
+        FDv2DataSource dataSource = new FDv2DataSource(initializers, ImmutableList.of(), null, sink, Thread.NORM_PRIORITY, logger);
+        resourcesToClose.add(dataSource);
+
+        // The initializer that failed to build is skipped, and the next initializer initializes the data system.
+        dataSource.start().get(2, TimeUnit.SECONDS);
+        assertTrue(dataSource.isInitialized());
+        assertEquals(DataSourceStatusProvider.State.VALID, sink.getLastState());
+    }
+
+    @Test
+    public void unexpectedErrorThatEndsDataSourceThreadReportsOff() throws Exception {
+        // Reporting the initializer error throws, which ends the data source thread.
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink() {
+            @Override
+            public void updateStatus(DataSourceStatusProvider.State newState, DataSourceStatusProvider.ErrorInfo errorInfo) {
+                if (newState == DataSourceStatusProvider.State.INTERRUPTED) {
+                    throw new RuntimeException("status-boom");
+                }
+                super.updateStatus(newState, errorInfo);
+            }
+        };
+
+        ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers = ImmutableList.of(
+            () -> {
+                throw new RuntimeException("build-boom");
+            }
+        );
+
+        FDv2DataSource dataSource = new FDv2DataSource(initializers, ImmutableList.of(), null, sink, Thread.NORM_PRIORITY, logger);
+        resourcesToClose.add(dataSource);
+
+        dataSource.start().get(2, TimeUnit.SECONDS);
+        assertFalse(dataSource.isInitialized());
+        assertEquals(DataSourceStatusProvider.State.OFF, sink.awaitStatus(2, TimeUnit.SECONDS));
+        assertEquals(DataSourceStatusProvider.ErrorKind.UNKNOWN, sink.getLastError().getKind());
+    }
+
+    @Test
+    public void unexpectedErrorThatEndsSynchronizerLoopReportsOff() throws Exception {
+        // Reporting that all synchronizers are backing off throws, which ends the data source thread.
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink() {
+            @Override
+            public void updateStatus(DataSourceStatusProvider.State newState, DataSourceStatusProvider.ErrorInfo errorInfo) {
+                if (newState == DataSourceStatusProvider.State.INTERRUPTED && errorInfo == null) {
+                    throw new RuntimeException("status-boom");
+                }
+                super.updateStatus(newState, errorInfo);
+            }
+        };
+
+        AtomicBoolean synchronizerClosed = new AtomicBoolean();
+        BlockingQueue<FDv2SourceResult> syncResults = new LinkedBlockingQueue<>();
+        syncResults.add(makeTerminalErrorResult());
+        ImmutableList<FDv2DataSource.DataSourceFactory<Synchronizer>> synchronizers = ImmutableList.of(
+            () -> new MockQueuedSynchronizer(syncResults) {
+                @Override
+                public void close() {
+                    synchronizerClosed.set(true);
+                    super.close();
+                }
+            }
+        );
+
+        FDv2DataSource dataSource = new FDv2DataSource(ImmutableList.of(), synchronizers, null, sink, Thread.NORM_PRIORITY, logger,
+            /* fallbackTimeout= */ Duration.ofSeconds(120),
+            /* initializationFallbackTimeout= */ Duration.ofSeconds(10),
+            /* recoveryTimeout= */ Duration.ofSeconds(300),
+            /* parkInitialDelay= */ Duration.ofMinutes(5),
+            /* parkMaxDelay= */ Duration.ofHours(1),
+            /* failoverDelay= */ Duration.ofMillis(10),
+            /* defaultFDv1FallbackTTL= */ Duration.ofHours(1));
+        resourcesToClose.add(dataSource);
+
+        dataSource.start().get(2, TimeUnit.SECONDS);
+        assertFalse(dataSource.isInitialized());
+
+        // INTERRUPTED from the terminal error, then OFF from the unexpected error.
+        assertEquals(Arrays.asList(DataSourceStatusProvider.State.INTERRUPTED, DataSourceStatusProvider.State.OFF),
+            sink.awaitStatuses(2, 2, TimeUnit.SECONDS));
+        assertEquals(DataSourceStatusProvider.ErrorKind.UNKNOWN, sink.getLastError().getKind());
+        assertTrue(synchronizerClosed.get());
+    }
+
+    @Test
+    public void startCompletesWhenReportingUnexpectedErrorFails() throws Exception {
+        // Every status update throws, so the data source thread ends and the OFF report also fails.
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink() {
+            @Override
+            public void updateStatus(DataSourceStatusProvider.State newState, DataSourceStatusProvider.ErrorInfo errorInfo) {
+                throw new RuntimeException("status-boom");
+            }
+        };
+
+        ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers = ImmutableList.of(
+            () -> {
+                throw new RuntimeException("build-boom");
+            }
+        );
+
+        FDv2DataSource dataSource = new FDv2DataSource(initializers, ImmutableList.of(), null, sink, Thread.NORM_PRIORITY, logger);
+        resourcesToClose.add(dataSource);
+
+        dataSource.start().get(2, TimeUnit.SECONDS);
+        assertFalse(dataSource.isInitialized());
+    }
+
+    @Test
+    public void exceptionThrownFromRunSkipsInitializer() throws Exception {
+        MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
+
+        ImmutableList<FDv2DataSource.DataSourceFactory<Initializer>> initializers = ImmutableList.of(
+            // The first initializer throws from run() instead of returning a future.
+            () -> new Initializer() {
+                @Override
+                public CompletableFuture<FDv2SourceResult> run() {
+                    throw new RuntimeException("run-boom");
+                }
+
+                @Override
+                public void close() {
+                }
+            },
+            () -> new MockInitializer(
+                CompletableFuture.completedFuture(FDv2SourceResult.changeSet(makeChangeSet(true), null)))
+        );
+
+        FDv2DataSource dataSource = new FDv2DataSource(initializers, ImmutableList.of(), null, sink, Thread.NORM_PRIORITY, logger);
+        resourcesToClose.add(dataSource);
+
+        // The throwing initializer is skipped, and the next initializer initializes the data system.
+        dataSource.start().get(2, TimeUnit.SECONDS);
+        assertTrue(dataSource.isInitialized());
+        assertEquals(DataSourceStatusProvider.State.VALID, sink.getLastState());
+    }
+
+
+    @Test
     public void resetThresholdMetReturnsParkDelayToBase() throws Exception {
         MockDataSourceUpdateSink sink = new MockDataSourceUpdateSink();
         AtomicInteger buildCount = new AtomicInteger();

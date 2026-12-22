@@ -14,6 +14,7 @@ import com.launchdarkly.sdk.server.TestComponents.MockDataSourceUpdates;
 import com.launchdarkly.sdk.server.TestComponents.MockDataSourceUpdates.UpsertParams;
 import com.launchdarkly.sdk.server.TestComponents.MockDataStoreStatusProvider;
 import com.launchdarkly.sdk.server.integrations.StreamingDataSourceBuilder;
+import com.launchdarkly.sdk.server.interfaces.DataSourceStatusProvider.ErrorInfo;
 import com.launchdarkly.sdk.server.interfaces.DataSourceStatusProvider.ErrorKind;
 import com.launchdarkly.sdk.server.interfaces.DataSourceStatusProvider.State;
 import com.launchdarkly.sdk.server.interfaces.DataSourceStatusProvider.Status;
@@ -944,6 +945,34 @@ public class StreamProcessorTest extends BaseTest {
     }
   }
   
+  @Test
+  public void unexpectedExceptionInStreamThreadReportsOff() throws Exception {
+    // Reporting the error from a failed connection throws, which ends the stream thread.
+    dataSourceUpdates = new MockDataSourceUpdates(dataStore, dataStoreStatusProvider) {
+      @Override
+      public void updateStatus(State newState, ErrorInfo newError) {
+        if (newState == State.INTERRUPTED) {
+          throw new RuntimeException("sorry");
+        }
+        super.updateStatus(newState, newError);
+      }
+    };
+    BlockingQueue<Status> statuses = new LinkedBlockingQueue<>();
+    dataSourceUpdates.statusBroadcaster.register(statuses::add);
+
+    try (HttpServer server = HttpServer.start(Handlers.status(503))) {
+      try (StreamProcessor sp = createStreamProcessor(null, server.getUri())) {
+        Future<Void> ready = sp.start();
+        assertFutureIsCompleted(ready, 5, TimeUnit.SECONDS);
+        assertFalse(sp.isInitialized());
+
+        Status status = requireDataSourceStatus(statuses, State.OFF);
+        assertThat(status.getLastError(), notNullValue());
+        assertThat(status.getLastError().getKind(), equalTo(ErrorKind.UNKNOWN));
+      }
+    }
+  }
+
   @Test
   public void testSpecialHttpConfigurations() throws Exception {
     Handler handler = streamResponse(EMPTY_DATA_EVENT);

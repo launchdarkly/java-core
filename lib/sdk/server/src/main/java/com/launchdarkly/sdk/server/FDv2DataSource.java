@@ -223,6 +223,17 @@ class FDv2DataSource implements DataSource {
         runThread.setName("LaunchDarkly-SDK-Server-FDv2DataSource");
         runThread.setDaemon(true);
         runThread.setPriority(threadPriority);
+        runThread.setUncaughtExceptionHandler((thread, e) -> {
+            try {
+                logger.error("Unexpected error in data source: {}", LogValues.exceptionSummary(e));
+                // Deliberately log the stacktrace at error level since this is an unusual circumstance.
+                logger.error(LogValues.exceptionTrace(e));
+                maybeReportUnexpectedExhaustion("Data source stopped due to an unexpected error: " + e);
+            } finally {
+                // The JVM ignores an exception thrown from this handler, so complete the future regardless.
+                startFuture.complete(false);
+            }
+        });
         runThread.start();
     }
 
@@ -240,8 +251,23 @@ class FDv2DataSource implements DataSource {
      */
     private InitializerOutcome runInitializers() {
         boolean anyDataReceived = false;
-        Initializer initializer = sourceManager.getNextInitializerAndSetActive();
-        while (initializer != null) {
+        while (true) {
+            Initializer initializer;
+            try {
+                initializer = sourceManager.getNextInitializerAndSetActive();
+            } catch (Exception e) {
+                // An initializer that fails to build is skipped. This catches Exception rather than
+                // RuntimeException because a source written in a language without checked exceptions
+                // can throw one that it does not declare.
+                dataSourceUpdates.updateStatus(
+                        DataSourceStatusProvider.State.INTERRUPTED,
+                        DataSourceStatusProvider.ErrorInfo.fromException(DataSourceStatusProvider.ErrorKind.UNKNOWN, e));
+                logger.error("Error building initializer: {}", LogValues.exceptionSummary(e));
+                continue;
+            }
+            if (initializer == null) {
+                break;
+            }
             String initializerName = initializer.name();
             logger.info("Initializer '{}' is starting.", initializerName);
             try {
@@ -303,7 +329,7 @@ class FDv2DataSource implements DataSource {
                         return InitializerOutcome.fallbackToFDv1(fallbackErrorInfo, result.getFdv1Fallback().get());
                     }
                 }
-            } catch (ExecutionException | InterruptedException | CancellationException e) {
+            } catch (Exception e) {
                 // The data source updates handler will filter the state during initializing, but this
                 // will make the error information available.
                 dataSourceUpdates.updateStatus(
@@ -317,7 +343,6 @@ class FDv2DataSource implements DataSource {
                         initializerName,
                         root.getMessage() != null ? root.getMessage() : LogValues.exceptionSummary(root));
             }
-            initializer = sourceManager.getNextInitializerAndSetActive();
         }
         // No initializer produced a basis, but at least one initializer applied a full payload
         // without a selector. Treat that as enough to consider the data system initialized
@@ -561,7 +586,7 @@ class FDv2DataSource implements DataSource {
                                     synchronizer.name());
                         }
                     }
-                } catch (ExecutionException | InterruptedException | RuntimeException e) {
+                } catch (Exception e) {
                     DataSourceStatusProvider.ErrorInfo errorInfo = new DataSourceStatusProvider.ErrorInfo(
                             DataSourceStatusProvider.ErrorKind.UNKNOWN,
                             0,
@@ -584,9 +609,6 @@ class FDv2DataSource implements DataSource {
                 // Get the next available synchronizer and set it active
                 synchronizer = buildNextAvailableSynchronizer();
             }
-        } catch (Exception e) {
-            // We are not expecting to encounter this situation, but if we do, then we should log it.
-            logger.error("Unexpected error in data source: {}", e.toString());
         } finally {
             sourceManager.close();
         }
@@ -743,7 +765,7 @@ class FDv2DataSource implements DataSource {
             Synchronizer synchronizer;
             try {
                 synchronizer = sourceManager.getNextAvailableSynchronizerAndSetActive();
-            } catch (RuntimeException e) {
+            } catch (Exception e) {
                 DataSourceStatusProvider.ErrorInfo errorInfo = new DataSourceStatusProvider.ErrorInfo(
                         DataSourceStatusProvider.ErrorKind.UNKNOWN,
                         0,
